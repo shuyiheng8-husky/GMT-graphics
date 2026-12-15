@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+/Build*/
+/Build*_*.exe
+/output/
+/uploads/
+/work/
+/交付/
+/gmt.history
+/last_flow.json
+/ui_prefs.json
+
+/release/gmt_app/output/
+/release/gmt_app/uploads/
+/release/gmt_app/work/
