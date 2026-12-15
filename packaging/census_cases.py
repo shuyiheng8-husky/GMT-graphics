@@ -77,7 +77,12 @@ def x2init(tag="TST", fmt="xyz", tracks=("trk1.xyz", "trk2.xyz", "trk3.xyz")):
     def prep(cdir: Path):
         (cdir / "x2sys").mkdir(exist_ok=True)
         for t in tracks:
-            shutil.copy2(D / t, cdir / t)
+            # geoz.fmt 明确要求跳过一行表头。保留全部原始观测。
+            src = D / t
+            if t.endswith(".xyz") and not src.read_bytes().startswith(b"#"):
+                (cdir / t).write_bytes(b"lon lat z\n" + src.read_bytes())
+            else:
+                shutil.copy2(src, cdir / t)
     prep.__name__ = "建立隔离的 X2SYS_HOME 并复制测线"
     return prep
 
@@ -304,9 +309,9 @@ def specs() -> dict:
         dict(a=["figA", "png"], sess="manual", post=[["basemap", "-R0/10/0/10", "-JX5c", "-Baf"], ["end"]],
              e="begin figA png 后的绘图写进 figA.png",
              chk=lambda c: ok_if((c.dir / "figA.png").is_file(), "figA.png 已生成", "没有 figA.png")),
-        dict(a=["figB", "png"], sess="manual", pre=[["begin", "figA", "png"]], post=[["end"]], exp="any",
+        dict(a=["figB", "png"], sess="manual", pre=[["begin", "figA", "png"]], post=[["basemap","-R0/1/0/1","-JX5c","-Baf"],["end"]], exp="any",
              e="会话已开启时再次 begin：报错，或忽略并保持原会话",
-             chk=err_or("不破坏已有会话", lambda c: (True, c.err.strip()[:160] or "无提示"))),
+             chk=lambda c: ok_if(__import__("census316").png_has_content(c.dir / "figA.png")[0] and not (c.dir / "figB.png").exists(), "原会话 figA 仍有效，未生成 figB", "原会话已丢失")),
     )
 
     # 006-008 block*
@@ -1375,11 +1380,44 @@ def specs() -> dict:
     )
 
     # 119 polar
+    def control_image(c, key, args):
+        from census316 import raw
+        session = "control" + c.case["id"] + key
+        for cmd in (["begin", key, "png"], args, ["end"]):
+            code, _, err = raw(cmd, c.dir, session)
+            if code:
+                raise ValueError(err[:180])
+        return c.p(key + ".png")
+
+    def unknown_polarity(c):
+        from census316 import _same_png, png_has_content
+        image = c.p(c.case["id"] + ".png")
+        txt = Path(d("polar_undef.txt")).read_text().split()
+        if txt[-1] != "x":
+            return False, "测试数据没有未定极性"
+        # 同一位置比较未定符号与压缩、膨胀；再改变位置，排除符号被跳过。
+        for key, az, polarity in (("positive",txt[1],"c"),("negative",txt[1],"d"),("moved","210","x")):
+            station = c.p(key + ".txt")
+            station.write_text(f"S1 {az} {txt[2]} {polarity}\n")
+            other = control_image(c,key,["polar",station.name,*c.argv[2:]])
+            if not png_has_content(other)[0] or _same_png(image, other):
+                return False, f"未定极性无法与对照 {key} 区分"
+        return png_has_content(image)[0], "未定极性符号与红色压缩、蓝色膨胀可区分，方位变化后图像变化"
+
+    def zero_offset(c):
+        from census316 import _same_png, png_has_content
+        original = c.p(c.case["id"] + ".png")
+        fixed = control_image(c, "fixed", ["-S0/0" if a == "-So/0" else a for a in c.argv])
+        moved = control_image(c, "moved", [d("line.segy") if a.endswith("noloc.segy") else a for a in c.argv])
+        ok = (png_has_content(original)[0] and _same_png(original, fixed)
+              and png_has_content(moved)[0] and not _same_png(original,moved))
+        return ok, "零偏移道头与固定原点一致，有偏移时图面改变" if ok else "原点或非零偏移对照不符"
+
     S["polar"] = (
         dict(a=[d("polar.txt"), "-R145/155/15/25", J0, "-D150/20", "-M4c", "-Sc0.3c", "-Baf"], e="压缩（c）与膨胀（d）极性符号不同，PNG 非空"),
-        dict(a=[d("polar_undef.txt"), "-R145/155/15/25", J0, "-D150/20", "-M4c", "-Sc0.3c", "-Baf"], exp="any",
+        dict(a=[d("polar_undef.txt"), "-Qf1p", "-Gred", "-Eblue", "-R145/155/15/25", J0, "-D150/20", "-M4c", "-Sc0.3c", "-Baf"], exp="any",
              e="极性未定（x）：报错，或按未定极性符号绘制",
-             chk=err_or("按未定极性绘制", lambda c: (True, c.err[:100] or "无提示"))),
+             chk=unknown_polarity),
     )
 
     # 120 polespotter
@@ -1494,12 +1532,12 @@ def specs() -> dict:
 
     # 130 segyz
     S["segyz"] = (
-        dict(a=[d("line.segy"), "-R0/1100/0/1100/0/0.4", "-JX8c", "-JZ4c", "-p150/30", "-D100", "-Fblack", "-Baf"], fx={"extra_args": "-JZ4c"},
-             native_argv=[d("line.segy"), "-R0/1100/0/1100/0/0.4", "-JX8c", "-JZ4c", "-p150/30", "-D100", "-Fblack", "-Baf"], e="按道头位置在三维中排列，PNG 非空"),
-        dict(a=[d("noloc.segy"), "-R0/1100/0/1100/0/0.4", "-JX8c", "-JZ4c", "-p150/30", "-D100", "-Fblack"], fx={"extra_args": "-JZ4c"},
-             native_argv=[d("noloc.segy"), "-R0/1100/0/1100/0/0.4", "-JX8c", "-JZ4c", "-p150/30", "-D100", "-Fblack"], exp="any", nopng=True,
+        dict(a=[d("line.segy"), "-R0/1100/0/1100/0/0.4", "-JX8c", "-JZ4c", "-p150/30", "-D100", "-So/0", "-Fblack", "-Baf"], fx={"extra_args": "-JZ4c"},
+             native_argv=[d("line.segy"), "-R0/1100/0/1100/0/0.4", "-JX8c", "-JZ4c", "-p150/30", "-D100", "-So/0", "-Fblack", "-Baf"], e="按道头位置在三维中排列，PNG 非空"),
+        dict(a=[d("noloc.segy"), "-R0/1100/0/1100/0/0.4", "-JX8c", "-JZ4c", "-p150/30", "-D100", "-So/0", "-Fblack"], fx={"extra_args": "-JZ4c"},
+             native_argv=[d("noloc.segy"), "-R0/1100/0/1100/0/0.4", "-JX8c", "-JZ4c", "-p150/30", "-D100", "-So/0", "-Fblack"], exp="any", nopng=True,
              e="定位头字段全为 0：报错或全部叠在原点",
-             chk=err_or("叠在原点", lambda c: (True, c.err[:120] or "无提示"))),
+             chk=zero_offset),
     )
 
     # 131 solar

@@ -210,6 +210,20 @@ def preflight(name: str, args: list[str], cwd: Path | None = None, gmt: str | No
     files = _input_files(args, cwd)
     notes: list[str] = []
 
+    if name == "begin" and env:
+        active = session_dir(env)
+        if active and (active / "gmt.session").is_file():
+            raise RuntimeError("已有绘图会话，先用 end 结束当前图组，或用 figure 新增图件。")
+    if name == "grdfft" and gmt and not any(a.startswith("-R") for a in args):
+        for grid in files:
+            if grid.suffix.lower() not in {".nc", ".grd"}:
+                continue
+            info = subprocess.run([gmt, "grdinfo", str(grid), "-Cn", "-M"], cwd=cwd, env=env,
+                                  capture_output=True, timeout=90, text=True, errors="replace")
+            for line in info.stdout.splitlines():
+                columns = line.split()
+                if info.returncode == 0 and len(columns) == 17 and columns[14].isdigit() and int(columns[14]):
+                    raise RuntimeError(f"{grid.name} 有 {columns[14]} 个 NaN。请先检查缺测范围并补齐，不能直接做傅里叶变换。")
     if files and not any(a.startswith(("-bi", "-i", "-h", "-:")) for a in args):
         if name in {"mask", "fzanalyzer"} and not any(f.stat().st_size for f in files):
             raise RuntimeError(f"{name} 的输入文件为空，请提供有效记录。")
@@ -691,8 +705,7 @@ _FRAME_MODS = ("+t", "+g", "+b", "+n", "+o", "+w", "+x", "+y", "+z", "+i")
 
 
 def split_frame_args(args: list[str]) -> list[str]:
-    """GMT 6.7 的实测规则：
-    - 刻度间隔和 +修饰符不能写在同一个 -B（-Baf+tX、-By+lm 都报错）；
+    """显式指定 x、y、z 轴时，保留每根轴的标签与单位。
     - 单独的 -B+tX 与 -BWSne 同时出现时报错，-B+lX 则可以；
     - -BWSne+tX 合法，但 -BWSne+lX（只有轴标签、没有标题）报错。
     所以标题 +t 等边框修饰符放到边框 -B 上；轴标签 +l、单位 +u 等放到第一个间隔 -B 上，没有就用 -Bp。"""
@@ -714,6 +727,15 @@ def split_frame_args(args: list[str]) -> list[str]:
             body = s[2:]
             cut = body.find("+")
             head = body[:cut]
+            if re.match(r"^[ps]?[xyz]", head):
+                own = []
+                for modifier in re.findall(r"\+[^+]*", body[cut:]):
+                    if modifier[1:2] in ("l", "L", "p", "s", "S", "u"):
+                        own.append(modifier)
+                    else:
+                        frame_mods += modifier
+                parsed.append("-B" + head + "".join(own))
+                continue
             split_mods(body[cut:])
             # 纯边框字母的 -B 先原样保留，最后再挂边框修饰符
             parsed.append("-B" + head if head else None)

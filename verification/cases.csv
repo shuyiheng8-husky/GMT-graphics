@@ -7,7 +7,7 @@
 003P,basemap,正例,兰伯特投影图宽 10 cm（mapproject -W 核对），PNG 非空,通过,0,False
 004B,batch,边界,第 2 项失败：报错或只缺第 2 份结果，其余两份存在,通过,0,False
 004P,batch,正例,三组编号各生成一份 bt_*.txt，末行分别为 10/20/30,通过,0,False
-005B,begin,边界,会话已开启时再次 begin：报错，或忽略并保持原会话,受阻,0,False
+005B,begin,边界,会话已开启时再次 begin：报错，或忽略并保持原会话,通过,-1,True
 005P,begin,正例,begin figA png 后的绘图写进 figA.png,通过,0,False
 006B,blockmean,边界,NaN 不参与，空块不输出：两块 4 与 6,通过,0,False
 006P,blockmean,正例,1、2、9 的块均值 = 4（误差 1e-9）,通过,0,False
@@ -22,7 +22,7 @@
 011B,coast,边界,南太平洋无陆地区域：只出海色与边框，不报错,通过,0,False
 011P,coast,正例,日本关东沿海：岸线 0.8p、湖泊蓝色，PNG 非空,通过,0,False
 012B,colorbar,边界,引用不存在（陈旧）的色标文件：GMT 报错,通过,16,False
-012P,colorbar,正例,共享 turbo 0–100 色标，横置于下方，单位 m，PNG 非空,受阻,0,False
+012P,colorbar,正例,共享 turbo 0–100 色标，横置于下方，单位 m，PNG 非空,通过,0,False
 013B,contour,边界,所有点共线无法三角剖分：报错或不画线,通过,-1,True
 013P,contour,正例,等值线位置满足平面 z=2x+y,通过,0,False
 014B,coupe,边界,所有事件都在剖面宽度之外：不绘制事件且不报错,通过,0,False
@@ -115,7 +115,7 @@
 057P,grdcut,正例,裁到 148/162/14/26 得到 85×73,通过,0,False
 058B,grdedit,边界,只读副本：报错且不改动,通过,1,False
 058P,grdedit,正例,副本 z 名称改为 depth_m，原件不变,通过,0,False
-059B,grdfft,边界,网格含 NaN：报错,失败,1,False
+059B,grdfft,边界,网格含 NaN：报错,通过,-1,True
 059P,grdfft,正例,单频（波长 16）合成网格的功率谱峰值在 16,通过,0,False
 060B,grdfill,边界,空洞接触边界：用最近邻补满，无 NaN,通过,0,False
 060P,grdfill,正例,"平面挖孔样条修补：(5,5)=15±0.5，无 NaN，邻点不变",通过,0,False
@@ -235,7 +235,7 @@
 117P,plot,正例,站点在下、分段测线在上，PNG 非空,通过,0,False
 118B,plot3d,边界,缺高程列：报错,通过,79,False
 118P,plot3d,正例,两点不同高程投到不同高度，PNG 非空,通过,0,False
-119B,polar,边界,极性未定（x）：报错，或按未定极性符号绘制,受阻,0,False
+119B,polar,边界,极性未定（x）：报错，或按未定极性符号绘制,通过,0,False
 119P,polar,正例,压缩（c）与膨胀（d）极性符号不同，PNG 非空,通过,0,False
 120B,polespotter,边界,没有任何几何约束：报错或全零网格,通过,0,False
 120P,polespotter,正例,由断裂带走向得到极点密度网格（非全零）,通过,0,False
@@ -257,7 +257,7 @@
 128P,segy,正例,10 道、100 采样（0.4 s）全部画出，PNG 非空,通过,0,False
 129B,segy2grd,边界,道长不一致：报错或按头段读取并给出警告,通过,0,False
 129P,segy2grd,正例,10 道 × 100 采样：网格 10×100，振幅 ±9.98（第 10 道 × sin）,通过,0,False
-130B,segyz,边界,定位头字段全为 0：报错或全部叠在原点,受阻,0,False
+130B,segyz,边界,定位头字段全为 0：报错或全部叠在原点,通过,0,False
 130P,segyz,正例,按道头位置在三维中排列，PNG 非空,通过,0,False
 131B,solar,边界,跨日（时区 +10 已是次日）晨昏线正常绘制,通过,0,False
 131P,solar,正例,夏至正午晨昏线，太阳直射纬度 23.4±0.1°,通过,0,False
@@ -298,7 +298,7 @@
 149B,x2sys_cross,边界,平行测线：没有交点,通过,0,False
 149P,x2sys_cross,正例,"交点 (155,15)，z 差 = 110 − 210 = −100",通过,0,False
 150B,x2sys_datalist,边界,字段名与格式定义不匹配：报错,通过,79,False
-150P,x2sys_datalist,正例,按列名取出 21 行，顺序与文件一致,失败,0,False
+150P,x2sys_datalist,正例,按列名取出 21 行，顺序与文件一致,通过,0,False
 151B,x2sys_get,边界,查无结果区域：不列航次,通过,79,False
 151P,x2sys_get,正例,检索区域内列出 trk1 与 trk2,通过,0,False
 152B,x2sys_init,边界,同名标签已存在且未加 -F：报错,通过,79,False
