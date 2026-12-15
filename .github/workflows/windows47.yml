@@ -1,0 +1,29 @@
+name: GMT 4.7 Windows candidate
+on:
+  push:
+    branches: [build47-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install PyInstaller PyQt5 Pillow pypdf
+      - run: python packaging/windows47.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: GMT-4.7-windows-candidate
+          path: |
+            Build47/GMT-4.7-candidate.zip
+            Build47/windows.json
+            Build47/output/ui_*.png
+          if-no-files-found: warn

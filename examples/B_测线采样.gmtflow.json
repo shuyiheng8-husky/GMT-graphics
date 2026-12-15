@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "name": "B_测线采样",
+  "dpi": 120,
+  "nodes": [
+    {
+      "id": "prj",
+      "module": "project",
+      "x": 0,
+      "y": 0,
+      "fields": {
+        "opt_C_on": "1",
+        "opt_C": "150/20",
+        "opt_E_on": "1",
+        "opt_E": "160/25",
+        "opt_G_on": "1",
+        "opt_G": "10",
+        "opt_Q_on": "1",
+        "opt_Q": ""
+      }
+    },
+    {
+      "id": "trk",
+      "module": "grdtrack",
+      "x": 240,
+      "y": 0,
+      "fields": {
+        "opt_G_on": "1",
+        "opt_G": "sample/sample_grid_wpac.grd"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "prj_trk_table",
+      "from": "prj",
+      "to": "trk",
+      "from_port": "table",
+      "to_port": "table",
+      "kind": "data"
+    }
+  ]
+}

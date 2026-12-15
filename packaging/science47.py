@@ -480,20 +480,19 @@ def flow_c() -> None:
         check(F, "inset 右上插图", False, ri.get("error") or "")
 
     # batch 与 movie：工作流不收这两个模块，按模块入口实跑
-    data = ROOT / "work" / "census316" / "data"
+    from census316 import D as data
     bout = ROOT / "work" / "science47" / "C" / "batch"
     bout.mkdir(exist_ok=True)
-    rb = ext.run_module(ctx(), {"module": "batch", "mainscript_path": str(data / "batch_main.bat"),
+    rb = ext.run_module(ctx(), {"module": "batch", "mainscript_path": str(data / ("batch_main.bat" if os.name == "nt" else "batch_main.sh")),
                                 "extra_args": f"-Nscibt -T{data / 'batch_list.txt'}", "make_png": "0"}, {})
-    jobs = sorted((ROOT / "work").glob("mod_*/scibt_0.txt"), key=lambda p: p.stat().st_mtime)
-    made = sorted(jobs[-1].parent.glob("scibt_*.txt")) if jobs else []
+    made = sorted(Path(rb["jobdir"]).glob("scibt_*.txt")) if rb.get("ok") else []
     tails = [p.read_text("utf-8", "replace").strip().splitlines()[-1].split()[-1] for p in made if p.stat().st_size]
     check(F, "batch 三组作业", bool(rb.get("ok")) and tails == ["10", "20", "30"],
           f"{'完成' if rb.get('ok') else rb.get('error')}；{len(made)} 份结果，末值 {tails}", str(made[0].parent) if made else "")
 
-    rm = ext.run_module(ctx(), {"module": "movie", "mainscript_path": str(data / "movie_main.bat"),
+    rm = ext.run_module(ctx(), {"module": "movie", "mainscript_path": str(data / ("movie_main.bat" if os.name == "nt" else "movie_main.sh")),
                                 "extra_args": f"-Nscimv -T{data / 'movie_frames.txt'} -C6cx6cx50 -Fpng", "make_png": "0"}, {})
-    frames = sorted((ROOT / "work").rglob("scimv_*.png"))
+    frames = sorted(Path(rm["jobdir"]).rglob("scimv_*.png")) if rm.get("ok") else []
     xs = []
     for fp in frames[:3]:
         im = png(fp)
@@ -606,9 +605,8 @@ def flow_d() -> None:
             check(F, "x2sys 交点位置与差值符号", False, (r.get("error") or "") + txt[:200])
         nat = gmt(["x2sys_cross", t1.name, t2.name, "-TSCITAG", "-Qe"], d, env_extra={"X2SYS_HOME": str(home)})
         nat_abs = gmt(["x2sys_cross", t1, t2, "-TSCITAG", "-Qe"], d, env_extra={"X2SYS_HOME": str(home)})
-        check(F, "原生 x2sys_cross 读不了带盘符的路径", nat_abs.returncode != 0 and "Cannot open" in nat_abs.stderr,
-              f"原生直接给 D:\\…\\line1.txt：exit {nat_abs.returncode}，{nat_abs.stderr.strip().splitlines()[-1][:90] if nat_abs.stderr.strip() else ''}；"
-              "软件把测线复制到工作目录、只传文件名")
+        check(F, "测线绝对路径与文件名", nat.returncode == 0 and r.get("ok"),
+              f"原生绝对路径 exit {nat_abs.returncode}，原生文件名 exit {nat.returncode}，软件暂存后执行 {r.get('ok')}")
         nat_rows = table(nat.stdout)
         same = nat_rows.shape == rows.shape and bool(np.allclose(nat_rows, rows, equal_nan=True))
         check(F, "x2sys 与原生一致", same, f"原生输出 {nat_rows.shape[0]} 个交点，逐列相同（NaN 视为相同）{same}")
@@ -753,54 +751,36 @@ def flow_e() -> None:
     for blob in [pdfp.read_bytes()] + [zlib.decompress(m) for m in re.findall(rb"stream\r?\n(.*?)endstream", pdfp.read_bytes(), re.S)
                                        if _can_inflate(m)]:
         names += [n.decode() for n in re.findall(rb"/BaseFont\s*/([^\s/>]+)", blob)]
-    font = re.search(r"(YaHei|SimHei|SimSun|AppCJK)", " ".join(names))
-    check(F, "中文标题真实字形", ink > 0.002 and font is not None,
+    font = re.search(r"(YaHei|SimHei|SimSun|AppCJK|WenQuanYi|MicroHei)", " ".join(names))
+    extracted = subprocess.run(["pdftotext", "-enc", "UTF-8", str(pdfp), "-"],
+                               check=True, capture_output=True).stdout.decode("utf-8")
+    (d / "PDF文字.txt").write_text(extracted, encoding="utf-8")
+    check(F, "中文标题真实字形", ink > 0.002 and font is not None and "西太平洋测试图" in "".join(extracted.split()),
           f"有无标题两图顶部 1/6 区域差异像素 {ink:.2%}；PDF 字体 {font.group(1) if font else '未找到中文字体'}", str(pngp))
     shutil.copy2(pngp, d / "E_中文工程图.png")
 
-    # 导出完整成图脚本，搬到干净新目录逐行重跑（本机无 Bash，用同样的 gmt 命令行执行）
-    script = ext.workflow_script(ctx(), sp)
+    # 直接运行随输入搬迁的 Bash 脚本，不解析或模拟其命令。
     clean = OUT / "E" / "干净 新目录"
-    clean.mkdir()
+    assets = clean / "inputs"
+    assets.mkdir(parents=True)
+    script = ext.workflow_script(ctx(), sp, assets=assets)
     (clean / "workflow.gmt").write_text(script, encoding="utf-8", newline="\n")
-    stage = Path(r"C:\Users\Public\gmt_stage") / "sci_e_clean"
-    if stage.exists():
-        shutil.rmtree(stage)
-    (stage / "job").mkdir(parents=True)
-    env = {"GMT_SESSION_NAME": "sciE"}
-    ran, fails, copied = 0, [], 0
-    # 按脚本自身的规则执行：目录含非英文 → WORK 换成 ASCII 目录；cp 行照做；$WORK 展开
-    for ln in script.splitlines():
-        s = ln.strip()
-        if s.startswith("cp "):
-            parts = shlex.split(s.replace("$WORK", stage.as_posix()))
-            src = gitbash_to_win(parts[1])
-            shutil.copy2(src, parts[2])
-            copied += 1
-            continue
-        if not s.startswith("gmt "):
-            continue
-        argv = [a.replace("$WORK", stage.as_posix()) for a in shlex.split(s)[1:]]
-        p = gmt(argv, stage, env_extra=env)
-        ran += 1
-        if p.returncode != 0:
-            fails.append(f"{' '.join(argv)[:80]} → {p.stderr.strip()[:120]}")
-    produced = sorted(stage.glob("*.png"))
-    for f in stage.glob("*.*"):
-        shutil.copy2(f, clean / f.name)
+    proc = subprocess.run(["bash", "workflow.gmt"], cwd=clean, env=server.gmt_env(),
+                          capture_output=True, timeout=240)
+    (clean / "stderr.log").write_bytes(proc.stderr)
+    produced = sorted(clean.glob("*.png"))
     if produced:
         s_img, a_img = png(produced[0]), png(pngp)
         same = s_img.shape == a_img.shape and float((np.abs(s_img - a_img).max(axis=2) > 24).mean()) < 0.01
-        pdfs = sorted(stage.glob("*.pdf"))
+        pdfs = sorted(clean.glob("*.pdf"))
         pages = pdf_pages(pdfs[0]) if pdfs else 0
     else:
         same, pages = False, 0
-    sv = grid_values(out_grid)
-    check(F, "导出脚本在干净目录复跑", not fails and bool(produced) and same and pages == pdf_pages(pdfp),
-          f"执行脚本里 {copied} 条 cp、{ran} 条 gmt 命令，失败 {len(fails)}；图 {produced[0].name if produced else '无'} 与软件图一致 {same}；PDF 页数 {pages} / {pdf_pages(pdfp)}。"
-          + (" " + "；".join(fails) if fails else "") + " 本机没有 Bash 也没有可用的 WSL，脚本由核对程序按同样顺序逐行执行，bash 外壳本身未运行",
+    grids = list((clean / "job").glob("out*.nc"))
+    values_ok = len(grids) == 1 and np.array_equal(grid_values(out_grid), grid_values(grids[0]), equal_nan=True)
+    check(F, "导出脚本在干净目录复跑", proc.returncode == 0 and same and values_ok and pages == pdf_pages(pdfp) > 0,
+          f"Bash exit {proc.returncode}，图面一致 {same}，网格一致 {values_ok}，PDF 页数 {pages} / {pdf_pages(pdfp)}",
           str(clean / "workflow.gmt"))
-    shutil.rmtree(stage, ignore_errors=True)
 
     # 失败与恢复
     miss = json.loads(json.dumps(sp))
@@ -837,6 +817,8 @@ def flow_e() -> None:
                 os.environ[k] = v
     check(F, "断网（代理指向不存在的端口）", off.get("ok"), off.get("error") or "流程只读本地数据，照常出图")
     ro = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "gmt_sci_test.nc"
+    if os.name != "nt":
+        ro = Path("/proc/gmt_sci_test.nc")
     bad = json.loads(json.dumps(sp))
     bad["nodes"][0]["fields"]["opt_G"] = str(ro)
     rb = run(bad)

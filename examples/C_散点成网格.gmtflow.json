@@ -1,0 +1,133 @@
+{
+  "version": 2,
+  "name": "C_散点成网格",
+  "dpi": 150,
+  "nodes": [
+    {
+      "id": "bm",
+      "module": "blockmedian",
+      "x": 0,
+      "y": 0,
+      "fields": {
+        "opt_R_on": "1",
+        "opt_R": "148/162/14/26",
+        "opt_I_on": "1",
+        "opt_I": "10m",
+        "table_path": "sample/sample_xyz_wpac.txt"
+      }
+    },
+    {
+      "id": "sf",
+      "module": "surface",
+      "x": 240,
+      "y": 0,
+      "fields": {
+        "opt_R_on": "1",
+        "opt_R": "148/162/14/26",
+        "opt_I_on": "1",
+        "opt_I": "10m"
+      }
+    },
+    {
+      "id": "img",
+      "module": "grdimage",
+      "x": 480,
+      "y": 0,
+      "fields": {
+        "opt_J_on": "1",
+        "opt_J": "M12c",
+        "opt_B_on": "1",
+        "opt_B": "af",
+        "opt_C_on": "1",
+        "opt_C": "geo",
+        "extra_args": "-BWSne"
+      }
+    },
+    {
+      "id": "ct",
+      "module": "grdcontour",
+      "x": 720,
+      "y": 0,
+      "fields": {
+        "opt_C_on": "1",
+        "opt_C": "1000",
+        "opt_W_on": "1",
+        "opt_W": "0.4p,black"
+      }
+    },
+    {
+      "id": "coast",
+      "module": "coast",
+      "x": 960,
+      "y": 0,
+      "fields": {
+        "opt_W_on": "1",
+        "opt_W": "0.5p",
+        "opt_D_on": "1",
+        "opt_D": "f"
+      }
+    },
+    {
+      "id": "bar",
+      "module": "colorbar",
+      "x": 1200,
+      "y": 0,
+      "fields": {
+        "opt_D_on": "1",
+        "opt_D": "JRM+o0.6c/0",
+        "opt_B_on": "1",
+        "opt_B": "af"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "bm_sf_table",
+      "from": "bm",
+      "to": "sf",
+      "from_port": "table",
+      "to_port": "table",
+      "kind": "data"
+    },
+    {
+      "id": "sf_img_grid",
+      "from": "sf",
+      "to": "img",
+      "from_port": "grid",
+      "to_port": "grid",
+      "kind": "data"
+    },
+    {
+      "id": "sf_ct_grid",
+      "from": "sf",
+      "to": "ct",
+      "from_port": "grid",
+      "to_port": "grid",
+      "kind": "data"
+    },
+    {
+      "id": "img_ct_layer",
+      "from": "img",
+      "to": "ct",
+      "from_port": "layer",
+      "to_port": "layer",
+      "kind": "layer"
+    },
+    {
+      "id": "ct_coast_layer",
+      "from": "ct",
+      "to": "coast",
+      "from_port": "layer",
+      "to_port": "layer",
+      "kind": "layer"
+    },
+    {
+      "id": "coast_bar_layer",
+      "from": "coast",
+      "to": "bar",
+      "from_port": "layer",
+      "to_port": "layer",
+      "kind": "layer"
+    }
+  ]
+}

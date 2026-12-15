@@ -291,9 +291,9 @@ def specs() -> dict:
         return ok_if(lasts == [10.0, 20.0, 30.0], f"三份结果末行 = {lasts}（10×编号）", f"末行 {lasts}")
 
     S["batch"] = (
-        dict(a=[d("batch_main.bat"), "-Nbt", "-T" + d("batch_list.txt")], timeout=600,
+        dict(a=[d(("batch_main.bat" if os.name == "nt" else "batch_main.sh")), "-Nbt", "-T" + d("batch_list.txt")], timeout=600,
              e="三组编号各生成一份 bt_*.txt，末行分别为 10/20/30", chk=batch_ok),
-        dict(a=[d("batch_bad.bat"), "-Nbb", "-T" + d("batch_list.txt")], exp="any", timeout=600,
+        dict(a=[d(("batch_bad.bat" if os.name == "nt" else "batch_bad.sh")), "-Nbb", "-T" + d("batch_list.txt")], exp="any", timeout=600,
              e="第 2 项失败：报错或只缺第 2 份结果，其余两份存在",
              chk=err_or("定位到失败项", lambda c: (sorted(f.name for f in c.dir.glob("bb_*.txt")) == ["bb_0.txt", "bb_2.txt"],
                                                  str(sorted(f.name for f in c.dir.glob("bb_*.txt")))))),
@@ -870,7 +870,7 @@ def specs() -> dict:
 
     # 063 grdgdal
     S["grdgdal"] = (
-        dict(a=[d("small.nc"), "-Atranslate", "-F-outsize 50% 50%", "-Ggd.nc"], fx={"opt_F": "\"-outsize 50% 50%\""},
+        dict(a=[d("small.nc"), "-Atranslate", "-F-outsize 50% 50%", "-Ggd.nc"], fx={"opt_F": "-outsize 50% 50%"},
              e="GDAL translate 缩小一半，网格维数约为原来一半",
              chk=lambda c: ok_if(c.info("gd.nc")[9] < c.info(d("small.nc"))[9], f"{c.info(d('small.nc'))[9]} → {c.info('gd.nc')[9]} 列", "维数未变")),
         dict(a=[d("small.nc"), "-Anosuchprogram", "-Ggd2.nc"], exp="err",
@@ -1296,10 +1296,21 @@ def specs() -> dict:
     )
 
     # 112 mlconverter
-    blk = "捆绑 GMT 6.7.0 未编译 mlconverter（gmt.exe 报 “No module named mlconverter”），无法运行"
+    def chron_case(chron):
+        def create(cdir):
+            (cdir / "chron.gmt").write_text(
+                "# @VGMT1.0 @GPOINT\n# @NChron|Side|Plate|Ref|Id|Source\n"
+                "# @Tstring|string|string|string|string|string\n# FEATURE_DATA\n"
+                f"# @D{chron}|o|PAC|example|1|synthetic\n150 20\n", encoding="ascii")
+        return create
+
     S["mlconverter"] = (
-        dict(a=[d("one_pt.txt")], exp="any", blocked=blk, e="已知磁性时换算年龄", chk=lambda c: (True, c.err.strip()[:120])),
-        dict(a=[d("one_pt.txt")], exp="any", blocked=blk, e="未识别磁性时编号", chk=lambda c: (True, c.err.strip()[:120])),
+        dict(a=["chron.gmt", "-Tc"], pre=[chron_case("C1n")],
+             e="CK1995 的 C1n 老端年龄 0.78 Ma",
+             chk=lambda c: ok_if(len(c.rows)==1 and near(c.rows[0][2],0.78,1e-6), "0.78 Ma", c.out[:150])),
+        dict(a=["chron.gmt", "-Tc"], pre=[chron_case("UNKNOWNn")], exp="any",
+             e="无法识别磁性时，年龄返回 NaN 或解释原因",
+             chk=err_or("磁性时未知", lambda c: (len(c.rows)==1 and isnan(c.rows[0][2]), c.out[:150]))),
     )
 
     # 113 movie
@@ -1313,9 +1324,9 @@ def specs() -> dict:
                      f"红点横坐标 {xs}，次序不对或缺红点")
 
     S["movie"] = (
-        dict(a=[d("movie_main.bat"), "-Nmv", "-T" + d("movie_frames.txt"), "-C6cx6cx50", "-Fpng"], timeout=900, nat=False,
+        dict(a=[d(("movie_main.bat" if os.name == "nt" else "movie_main.sh")), "-Nmv", "-T" + d("movie_frames.txt"), "-C6cx6cx50", "-Fpng"], timeout=900, nat=False,
              e="三帧（x=2,5,8）按顺序生成 3 张帧图，红点依次右移", chk=movie_ok),
-        dict(a=[d("movie_main.bat"), "-Nmv2", "-T" + d("movie_frames.txt"), "-C6cx6cx50", "-Fxyz"], exp="err", nat=False,
+        dict(a=[d(("movie_main.bat" if os.name == "nt" else "movie_main.sh")), "-Nmv2", "-T" + d("movie_frames.txt"), "-C6cx6cx50", "-Fxyz"], exp="err", nat=False,
              e="捆绑的 ffmpeg 无法真实卸载，用不支持的输出格式模拟编码不可用：报错"),
     )
 
@@ -1846,13 +1857,19 @@ def all_cases() -> list[dict]:
     import census316
     order = []
     review = census316.ROOT / "work" / "census" / "cases.txt"
-    blob = review.read_bytes()
+    blob = review.read_bytes() if review.exists() else b""
     text = blob.decode("utf-16") if blob[:2] in (b"\xff\xfe", b"\xfe\xff") else blob.decode("utf-8-sig")
     for line in text.splitlines()[1:]:
         parts = line.split(" ", 3)
         if len(parts) >= 3 and parts[1] not in order:
             order.append(parts[1])
+    if not review.exists():
+        order = sorted(census316.MODS)
+    if set(order) != set(census316.MODS) or len(order) != 158:
+        raise ValueError("底表与当前 158 个模块不一致")
     S = specs()
+    if any(len(S.get(m, ())) != 2 for m in order):
+        raise ValueError("每个模块必须有正例和边界各一条")
     missing = [m for m in order if m not in S]
     if missing:
         raise RuntimeError(f"缺少用例：{missing}")

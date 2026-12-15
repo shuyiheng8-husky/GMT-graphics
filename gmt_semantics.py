@@ -98,6 +98,10 @@ def help_data() -> dict:
     if _HELP is None:
         try:
             _HELP = json.loads(_data_path("gmt_help_zh.json").read_text(encoding="utf-8"))
+            from help_updates import UPDATES
+            for key, patch in UPDATES.items():
+                if key in _HELP["params"]:
+                    _HELP["params"][key].update(patch)
         except (OSError, ValueError):
             _HELP = {"modules": {}, "params": {}, "positionals": {}, "fields": {}}
     return _HELP

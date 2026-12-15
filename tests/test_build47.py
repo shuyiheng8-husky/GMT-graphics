@@ -123,7 +123,10 @@ def _ctx():
 
 def test_old_project_region_and_projection_follow_the_panel():
     import gmt_modules_ext as ext
-    old = json.loads((ROOT / "last_flow.json").read_text(encoding="utf-8"))
+    # 独立夹具，避免读取开发者上次退出时的用户工程。
+    old = {"version": 1, "nodes": [{"module": "grdimage", "id": "img",
+           "fields": {"src_grid": "file", "infile_path": str(ROOT / "sample" / "sample_grid_wpac.grd")}}],
+           "edges": []}
     img = next(n for n in old["nodes"] if n["module"] == "grdimage")
     # 复现评审包里的旧工程：专用四界改了，高级页仍是旧值
     img["fields"].update({
@@ -257,3 +260,23 @@ def test_cancel_close_keeps_the_tab(monkeypatch):
     _click_tab(win, 0)
     assert _modules(win) == ["grdcut"]
     win.close()
+
+
+def test_classic_lambert_and_west_help():
+    import server
+    from PyQt5.QtGui import QContextMenuEvent
+    from PyQt5.QtCore import QPoint
+    dlg = desktop_app.ClassicDialog()
+    dlg.show()
+    dlg.proj.setCurrentIndex(dlg.proj.findData("L"))
+    dlg.accept()
+    assert dlg.result() == 0
+    for k, value in zip(("lon0", "lat0", "lat1", "lat2"), ("155", "20", "15", "25")):
+        assert dlg.lambert[k].isVisible()
+        dlg.lambert[k].setText(value)
+    assert server.build_J(dlg.fields(), 148, 162, 14, 26) == "-JL155/20/15/25/15c"
+    APP.sendEvent(dlg.west, QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(2,2)))
+    assert "西界" in dlg.hint.toPlainText()
+    dlg.proj.setCurrentIndex(dlg.proj.findData("M"))
+    assert "lon0" not in dlg.fields()
+    dlg.close()

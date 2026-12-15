@@ -1,3 +1,0 @@
-﻿145 15 SiteA
-155 22 SiteB
-160 12 SiteC

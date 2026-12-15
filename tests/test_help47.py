@@ -12,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["GMT_APP_NO_PERSIST"] = "1"
 
 from PyQt5.QtCore import QPoint, Qt
+from PyQt5.QtGui import QContextMenuEvent
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QListWidget,
     QPushButton, QSpinBox,
@@ -101,9 +102,13 @@ def test_right_click_every_control_in_every_module():
                 report["fails"].append(f"{name}: {type(w).__name__} '{getattr(w, 'text', lambda: '')()}' 没有右键说明")
                 continue
             win.help_win.edit.setPlainText("")
-            w.customContextMenuRequested.emit(QPoint(2, 2))
+            pos = QPoint(2, 2)
+            target = w.viewport() if isinstance(w, QListWidget) else w
+            event = QContextMenuEvent(QContextMenuEvent.Mouse, pos, target.mapToGlobal(pos))
+            QApplication.sendEvent(target, event)
             text = win.help_win.edit.toPlainText()
-            if name not in text or not _HAN.search(text) or any(b in text for b in BANNED):
+            expected = desktop_app.help_text(name, w.property("help_flag") or None, w.property("help_key") or None)
+            if text != expected or name not in text or not _HAN.search(text) or any(b in text for b in BANNED):
                 report["fails"].append(f"{name}: {type(w).__name__} 右键后说明不完整")
                 continue
             flag = w.property("help_flag") or ""

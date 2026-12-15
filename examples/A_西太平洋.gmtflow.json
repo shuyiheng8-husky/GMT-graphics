@@ -1,0 +1,137 @@
+{
+  "version": 2,
+  "name": "A_西太平洋",
+  "dpi": 120,
+  "nodes": [
+    {
+      "id": "cut",
+      "module": "grdcut",
+      "x": 0,
+      "y": 0,
+      "fields": {
+        "opt_R_on": "1",
+        "opt_R": "148/162/14/26",
+        "infile_path": "sample/sample_grid_wpac.grd"
+      }
+    },
+    {
+      "id": "grad",
+      "module": "grdgradient",
+      "x": 240,
+      "y": -80,
+      "fields": {
+        "opt_A_on": "1",
+        "opt_A": "315",
+        "opt_N_on": "1",
+        "opt_N": "t"
+      }
+    },
+    {
+      "id": "cpt",
+      "module": "makecpt",
+      "x": 240,
+      "y": 120,
+      "fields": {
+        "opt_C_on": "1",
+        "opt_C": "geo",
+        "opt_T_on": "1",
+        "opt_T": "-8000/0/500"
+      }
+    },
+    {
+      "id": "img",
+      "module": "grdimage",
+      "x": 480,
+      "y": 0,
+      "fields": {
+        "opt_J_on": "1",
+        "opt_J": "M12c",
+        "opt_B_on": "1",
+        "opt_B": "af",
+        "extra_args": "-BWSne"
+      }
+    },
+    {
+      "id": "coast",
+      "module": "coast",
+      "x": 720,
+      "y": 0,
+      "fields": {
+        "opt_W_on": "1",
+        "opt_W": "0.5p,black",
+        "opt_D_on": "1",
+        "opt_D": "f"
+      }
+    },
+    {
+      "id": "bar",
+      "module": "colorbar",
+      "x": 960,
+      "y": 0,
+      "fields": {
+        "opt_D_on": "1",
+        "opt_D": "JRM+o0.6c/0+w6c/0.4c",
+        "opt_B_on": "1",
+        "opt_B": "af+lm"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "cut_grad_grid",
+      "from": "cut",
+      "to": "grad",
+      "from_port": "grid",
+      "to_port": "grid",
+      "kind": "data"
+    },
+    {
+      "id": "cut_img_grid",
+      "from": "cut",
+      "to": "img",
+      "from_port": "grid",
+      "to_port": "grid",
+      "kind": "data"
+    },
+    {
+      "id": "grad_img_intensity",
+      "from": "grad",
+      "to": "img",
+      "from_port": "intensity",
+      "to_port": "intensity",
+      "kind": "data"
+    },
+    {
+      "id": "cpt_img_cpt",
+      "from": "cpt",
+      "to": "img",
+      "from_port": "cpt",
+      "to_port": "cpt",
+      "kind": "data"
+    },
+    {
+      "id": "img_coast_layer",
+      "from": "img",
+      "to": "coast",
+      "from_port": "layer",
+      "to_port": "layer",
+      "kind": "layer"
+    },
+    {
+      "id": "coast_bar_layer",
+      "from": "coast",
+      "to": "bar",
+      "from_port": "layer",
+      "to_port": "layer",
+      "kind": "layer"
+    },
+    {
+      "id": "cpt_bar_cpt",
+      "from": "cpt",
+      "to": "bar",
+      "from_port": "cpt",
+      "to_port": "cpt",
+      "kind": "data"
+    }
+  ]
+}

@@ -169,6 +169,10 @@ def test_script_runs_in_a_new_directory():
     assert proc.returncode == 0, proc.stderr
     made = list((dest / "job").glob("*.cpt"))
     assert made and made[0].stat().st_size > 20
+    rows = [line.split() for line in made[0].read_text().splitlines()
+            if line and line[0] not in "#BFN"]
+    assert float(rows[0][0]) == -2000 and float(rows[-1][2]) == 2000
+    assert all(float(a[2]) == float(b[0]) for a, b in zip(rows, rows[1:]))
 
 
 def test_mouse_hits_three_pixels_and_keeps_the_old_wire():

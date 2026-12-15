@@ -6,14 +6,14 @@ icon = os.path.join(root, "static", "icon.ico")
 
 a = Analysis(
     [os.path.join(root, "desktop_app.py")],
-    pathex=[root],
+    pathex=[root, os.path.join(root, "packaging")],
     binaries=[],
     datas=[
         (os.path.join(root, "static", "icon.png"), "static"),
         (os.path.join(root, "static", "icon.jpg"), "static"),
         (os.path.join(root, "static", "icon.ico"), "static"),
     ],
-    hiddenimports=["gmt_modules_ext", "gmt_semantics", "cpt_colors", "gmt_icons", "server"],
+    hiddenimports=["census316", "census_cases", "help_updates", "pypdf", "gmt_modules_ext", "gmt_semantics", "cpt_colors", "gmt_icons", "server"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

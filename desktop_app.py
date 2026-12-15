@@ -1523,6 +1523,17 @@ class ClassicDialog(QDialog):
         form.addRow("路径", wrap)
         form.addRow("投影", self.proj)
         form.addRow("图宽 cm", self.width)
+        self.lambert = {}
+        for key, label in (("lon0","中央经线 °"),("lat0","原点纬度 °"),("lat1","第一标准纬线 °"),("lat2","第二标准纬线 °")):
+            self.lambert[key] = QLineEdit()
+            form.addRow(label, self.lambert[key])
+
+        def update_fields():
+            for field in self.lambert.values():
+                for widget in (field, form.labelForField(field)):
+                    widget.setVisible(self.proj.currentData() == "L")
+        self.proj.currentIndexChanged.connect(update_fields)
+        update_fields()
         box = QHBoxLayout()
         for w, name in ((self.west, "西"), (self.east, "东"), (self.south, "南"), (self.north, "北")):
             w.setPlaceholderText(name)
@@ -1543,6 +1554,48 @@ class ClassicDialog(QDialog):
         buttons.addWidget(go)
         buttons.addWidget(cancel)
         form.addRow(buttons)
+        self.hint = QPlainTextEdit()
+        self.hint.setReadOnly(True)
+        self.hint.setMaximumHeight(130)
+        self.hint.hide()
+        form.addRow(self.hint)
+
+        def bind(widget, text):
+            def reveal(*args):
+                self.hint.setPlainText(text)
+                self.hint.show()
+            for w in [widget, form.labelForField(widget), *widget.findChildren(QWidget)]:
+                if w:
+                    w.setContextMenuPolicy(Qt.CustomContextMenu)
+                    w.customContextMenuRequested.connect(reveal)
+                    shortcut = QShortcut(QKeySequence("F1"), w)
+                    shortcut.setContext(Qt.WidgetShortcut)
+                    shortcut.activated.connect(reveal)
+
+        bind(self.source, "内置地形使用随程序提供的数据。选本机文件后点浏览，指定网格或 XYZ 表。")
+        bind(wrap, help_text("grdimage", None, "infile_path"))
+        bind(self.proj, help_text("grdimage", "J", "proj_code"))
+        bind(self.width, help_text("grdimage", "J", "width_cm"))
+        for key, field in self.lambert.items():
+            bind(field, help_text("grdimage", "J", "proj_" + key))
+        bind(form.labelForField(region), help_text("grdimage", "R"))
+        for key, field in zip("wesn", (self.west,self.east,self.south,self.north)):
+            bind(field, help_text("grdimage", "R", "region_" + key))
+        bind(self.cpt, help_text("grdimage", "C"))
+        bind(self.coast, "勾选后叠加海岸线，便于区分海陆。取消后只隐藏线条，网格值不变。")
+        bind(self.bar, "勾选后画出颜色对应的数值范围，便于读图。取消不改变底图配色。")
+        bind(self.title, "填图件标题，例如西太平洋水深。留空不显示标题。请核对 PDF 中文字形。")
+        bind(self.dpi, "每英寸像素数，范围 72 到 1200。由 150 调到 300 时，固定纸面宽度下像素宽度约翻倍。")
+
+    def accept(self):
+        if self.proj.currentData() == "L":
+            params = {"proj_" + k:v.text().strip() for k,v in self.lambert.items()}
+            _, errors = gmt_modules_ext.projection_arg(dict(params, proj_code="L", width_cm=self.width.text()))
+            if errors:
+                self.hint.setPlainText("、".join(errors))
+                self.hint.show()
+                return
+        super().accept()
 
     def _browse(self):
         path, _ = QFileDialog.getOpenFileName(self, "选择数据", str(_root()))
@@ -1552,6 +1605,7 @@ class ClassicDialog(QDialog):
 
     def fields(self) -> dict:
         return {
+            **({k:v.text().strip() for k,v in self.lambert.items()} if self.proj.currentData()=="L" else {}),
             "source": self.source.currentData(), "path": self.path.text().strip(), "kind": "auto",
             "spacing": "0.1", "xyz_method": "blockmedian", "proj": self.proj.currentData(),
             "width": self.width.text().strip() or "15", "west": self.west.text().strip(),
@@ -1812,7 +1866,24 @@ class ScriptWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "保存 GMT 脚本", str(_root() / "output" / "workflow.gmt"), "GMT 脚本 (*.gmt *.sh)")
         if not path:
             return
-        Path(path).write_text(self.edit.toPlainText(), encoding="utf-8")
+        dest = Path(path)
+        assets = dest.with_name("inputs_" + uuid.uuid4().hex[:10])
+        try:
+            assets.mkdir()
+            script = gmt_modules_ext.workflow_script(_ctx(), self.host.snapshot(), assets=assets)
+            if not any(assets.iterdir()):
+                assets.rmdir()
+            dest.write_text(script, encoding="utf-8", newline="\n")
+            self.edit.setPlainText(script)
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "保存脚本失败", str(exc))
+
+
+ALIASES = {"pscoast": "coast", "psscale": "colorbar", "psxy": "plot",
+           "psxyz": "plot3d", "psbasemap": "basemap", "pstext": "text",
+           "pslegend": "legend", "psclip": "clip", "pscontour": "contour",
+           "pshistogram": "histogram", "psimage": "image", "psrose": "rose",
+           "pswiggle": "wiggle", "psmask": "mask", "pssolar": "solar"}
 
 
 class HelpWindow(QMainWindow):
@@ -1850,7 +1921,7 @@ class HelpWindow(QMainWindow):
         parts = self.find.text().replace("-", " ").split()
         if not parts:
             return
-        name = parts[0]
+        name = ALIASES.get(parts[0].lower(), parts[0])
         if gmt_semantics.module(name) is None:
             hits = [n for n in gmt_semantics._mods() if name.lower() in n.lower()
                     or name in (gmt_semantics.module_help(n).get("cn") or "")]
@@ -2210,7 +2281,8 @@ class MainWindow(QMainWindow):
         self.st_gmt.setText(f"GMT {ver}")
         self.count_lab.setText(f"{n} 个模块")
         if not server.GMT:
-            QMessageBox.warning(self, "GMT 绘图", "没有找到 gmt.exe。请把 gmt 文件夹放在程序旁边。")
+            self.st_gmt.setText("未找到 GMT · 无法运行")
+            self.st_gmt.setToolTip("请恢复程序旁的 gmt/bin/gmt.exe 和 gmt/share 后重启。仍可编辑及保存工程。")
 
     def _fill_tree(self, text: str = ""):
         query = (text if isinstance(text, str) else self.search.text()).strip().lower()
@@ -2227,7 +2299,7 @@ class MainWindow(QMainWindow):
                 m.get("name") or "", _cn(m.get("name") or ""), m.get("title") or "",
                 m.get("category_label") or "", KEYS.get(m.get("name") or "", ""),
             ]).lower()
-            return query in blob
+            return query in blob or any(query in old and new == m["name"] for old, new in ALIASES.items())
 
         def add_mod(parent, m):
             if not match(m):
@@ -3175,7 +3247,7 @@ class MainWindow(QMainWindow):
             except (TypeError, ValueError):
                 self.dpi_value = 160
             for raw in migrated.get("nodes") or []:
-                self.add_node(raw["module"], raw.get("x", 40), raw.get("y", 40), raw.get("fields") or {}, raw.get("id"), raw.get("seq"))
+                self.add_node(ALIASES.get(raw["module"], raw["module"]), raw.get("x", 40), raw.get("y", 40), raw.get("fields") or {}, raw.get("id"), raw.get("seq"))
             for raw in migrated.get("edges") or []:
                 if raw.get("from_port") and raw.get("to_port"):
                     self.add_edge(raw["from"], raw["to"], raw["from_port"], raw["to_port"], raw.get("kind") or "data", raw.get("id"))
@@ -3746,7 +3818,15 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, "GMT 绘图", "这个文件读不了：\n" + str(exc))
             return
-        self._backup_if_ambiguous(Path(path), snap)
+        if Path(path).resolve().parent == (_root() / "examples").resolve():
+            for node in snap.get("nodes", []):
+                fields = node.get("fields", {})
+                for key, value in list(fields.items()):
+                    if (key.endswith("_path") or key == "opt_G") and isinstance(value, str) and value.startswith("sample/"):
+                        fields[key] = str(_root() / value)
+            path = ""
+        else:
+            self._backup_if_ambiguous(Path(path), snap)
         if self.nodes or self._dirty:
             self._add_flow()
         f = self.flows[self._flow_index]
@@ -3845,6 +3925,14 @@ def run(argv=None) -> int:
     icon = _icon_file()
     if icon:
         app.setWindowIcon(QIcon(str(icon)))
+    if "--selftest" in argv and "--census" in argv:
+        import contextlib
+        if not getattr(sys, "frozen", False):
+            sys.path.insert(0, str(server.ROOT / "packaging"))
+        import census316
+        with (server.OUTPUT / "census.log").open("w", encoding="utf-8") as log:
+            with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+                return census316.main(["--prepare"])
     win = MainWindow()
     win.show()
     if "--selftest" in argv:
@@ -3888,8 +3976,14 @@ def run(argv=None) -> int:
             rec = win.viewer._current() or {}
             png = Path((rec.get("paths") or {}).get("png") or "")
             pdf = Path((rec.get("paths") or {}).get("pdf") or "")
-            png_ok = png.is_file() and png.stat().st_size >= 1000
-            pdf_ok = pdf.is_file() and pdf.read_bytes().startswith(b"%PDF-")
+            from pypdf import PdfReader
+            image = QImage(str(png))
+            png_ok = not image.isNull() and image.width() > 100 and image.height() > 100
+            pdf_ok = False
+            if pdf.is_file():
+                pages = PdfReader(str(pdf)).pages
+                pdf_ok = bool(pages) and all((stream := page.get_contents()) is not None and stream.get_data().strip()
+                                             for page in pages)
             return selftest_exit("run", viewer_visible=True, png_ok=png_ok, pdf_ok=pdf_ok)
         return 0
     return app.exec_()
@@ -3908,7 +4002,7 @@ if __name__ == "__main__":
             log.write_text(err, encoding="utf-8")
         except Exception:
             pass
-        if sys.platform == "win32":
+        if sys.platform == "win32" and "--selftest" not in sys.argv:
             import ctypes
             ctypes.windll.user32.MessageBoxW(0, err[-1500:], "GMT 绘图无法启动", 0x10)
         raise
