@@ -2,6 +2,19 @@
 
 一个GMT零代码的绘图工具
 
+## Windows 安装版（推荐）
+
+在 [GitHub Releases](https://github.com/shuyiheng8-husky/GMT-graphics/releases/latest) 下载：
+
+- `GMT-Graphics-Setup-1.0.0.exe`：完整的离线安装程序（约 233 MB），内含本软件、Python 运行环境、GMT 6.7.0 和示例数据。双击后按向导安装，不需要另装 Python、GMT 或联网下载。
+- `GMT-Graphics-Uninstaller-1.0.0.exe`：单独提供的自动卸载程序。双击后会找到本机安装并移除程序文件、快捷方式、Windows 登记及安装目录里的运行输出。
+
+安装程序默认装到当前用户的 `%LOCALAPPDATA%\Programs\GMT Graphics`，不需要管理员权限；可选是否创建桌面快捷方式，并在开始菜单和 Windows「已安装的应用」中登记。**卸载会删除安装目录里的 `output`、`work`、`uploads`、`cpt_user` 等运行数据，请先另存要保留的图件和工程。** 卸载不会删除公共临时目录 `C:\Users\Public\gmt_stage`。
+
+系统要求：Windows 10 版本 1809 或更高版本 / Windows 11，x64 兼容处理器，约 480 MB 磁盘空间。安装包与卸载器目前未做商业代码签名，Windows 首次运行时可能显示「未知发布者」提示。
+
+安装版由 [packaging/installer](packaging/installer) 下的 Inno Setup 脚本构建：`powershell -ExecutionPolicy Bypass -File packaging\installer\build.ps1 -Version 1.0.0`。
+
 # GMT 绘图工具
 
 ## 打开
