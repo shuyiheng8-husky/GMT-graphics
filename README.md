@@ -1,4 +1,8 @@
-﻿# GMT 绘图工具
+# GMT-graphics
+
+一个GMT零代码的绘图工具
+
+# GMT 绘图工具
 
 ## 打开
 双击 `GMT绘图工具.exe`，或运行 `start_gui.bat` / `python desktop_app.py`。
