@@ -1,7 +1,7 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '1.0.0',
+    [string]$Version = '1.0.1',
 
     [string]$ISCC = '',
 
@@ -11,9 +11,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $outDir = Join-Path $root 'BuildInstaller'
-$payload = Join-Path $root 'release\gmt_app'
+$payload = Join-Path $outDir ('payload-' + [guid]::NewGuid().ToString('N'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$icon = Join-Path $payload 'static\icon.ico'
+$icon = Join-Path $root 'static\icon.ico'
 $source = Join-Path $PSScriptRoot 'Uninstaller.cs'
 $manifest = Join-Path $PSScriptRoot 'Uninstaller.manifest'
 $uninstallerName = "GMT-Graphics-Uninstaller-$Version.exe"
@@ -38,10 +38,6 @@ if (-not $SkipInstaller -and (-not $ISCC -or -not (Test-Path -LiteralPath $ISCC)
 if (-not (Test-Path -LiteralPath $icon)) {
     throw "找不到应用图标：$icon"
 }
-if (-not (Test-Path -LiteralPath (Join-Path $payload 'GMT绘图工具.exe'))) {
-    throw 'release\gmt_app\GMT绘图工具.exe 不存在，无法构建安装包。'
-}
-
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $generatedVersion = Join-Path $outDir 'Uninstaller.Version.g.cs'
 
@@ -56,7 +52,7 @@ $assemblyInfo = @(
     "[assembly: AssemblyFileVersion(""$Version.0"")]"
     "[assembly: AssemblyInformationalVersion(""$Version"")]"
 )
-Set-Content -LiteralPath $generatedVersion -Value $assemblyInfo -Encoding utf8BOM
+Set-Content -LiteralPath $generatedVersion -Value $assemblyInfo -Encoding utf8
 
 Write-Host 'Building standalone uninstaller...'
 $cscArgs = @(
@@ -75,12 +71,28 @@ if (-not (Test-Path -LiteralPath $uninstaller)) {
 }
 
 if (-not $SkipInstaller) {
+    Write-Host 'Building the desktop app from current sources...'
+    New-Item -ItemType Directory -Path $payload | Out-Null
+    $spec = Join-Path $root 'packaging\GMT绘图工具.spec'
+    & python -m PyInstaller --clean -y --distpath $payload --workpath (Join-Path $outDir 'pyinstaller') $spec
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $payload 'GMT绘图工具.exe'))) {
+        throw '当前源码编译失败，已停止构建安装包。'
+    }
+    foreach ($asset in @('gmt','static','sample','examples','module_catalog.json','gmt_help_zh.json')) {
+        Copy-Item -LiteralPath (Join-Path $root $asset) -Destination $payload -Recurse
+    }
+    if (Test-Path -LiteralPath (Join-Path $root 'docs')) {
+        Copy-Item -LiteralPath (Join-Path $root 'docs') -Destination $payload -Recurse
+    }
+    $probe = Start-Process -FilePath (Join-Path $payload 'GMT绘图工具.exe') -ArgumentList '--selftest','--param-check' -WorkingDirectory $payload -Wait -PassThru
+    if ($probe.ExitCode -ne 0) { throw "参数绑定自检失败，退出码 $($probe.ExitCode)" }
     Write-Host 'Building installer with Inno Setup...'
     $iss = Join-Path $PSScriptRoot 'GMT-Graphics.iss'
-    & $ISCC "/DMyAppVersion=$Version" "/O$outDir" $iss
+    & $ISCC "/DPayloadDir=$payload" "/DMyAppVersion=$Version" "/O$outDir" $iss
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup 编译失败，退出码 $LASTEXITCODE"
     }
+    Remove-Item -LiteralPath $payload -Recurse -Force
 }
 
 $artifacts = Get-ChildItem -LiteralPath $outDir -File |

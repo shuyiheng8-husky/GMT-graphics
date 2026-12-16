@@ -2,7 +2,7 @@
 ; 构建入口：packaging\installer\build.ps1
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.1"
 #endif
 
 #define MyAppName "GMT 绘图工具"
@@ -10,7 +10,9 @@
 #define MyAppURL "https://github.com/shuyiheng8-husky/GMT-graphics"
 #define MyAppExeName "GMT绘图工具.exe"
 #define MyAppId "{{FDA7D7E6-B19B-4F26-8776-59FCE278975A}"
-#define PayloadDir "..\..\release\gmt_app"
+#ifndef PayloadDir
+  #error Run build.ps1 to compile the current desktop sources.
+#endif
 
 [Setup]
 AppId={#MyAppId}

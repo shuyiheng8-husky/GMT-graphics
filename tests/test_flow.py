@@ -115,7 +115,13 @@ def test_cut_grid_and_dpi_and_export():
     ratio = png300.size[0] / png150.size[0]
     assert 1.9 < ratio < 2.1, (png150.size, png300.size)
     pdf = Path(res150["paths"]["pdf"])
-    assert pdf.read_bytes()[:5] == b"%PDF-"
+    saved = pdf.with_name("export-check.pdf")
+    gmt_modules_ext.atomic_replace_copy(pdf, saved)
+    assert hashlib.sha256(saved.read_bytes()).digest() == hashlib.sha256(pdf.read_bytes()).digest()
+    subprocess.run(["pdftoppm", "-singlefile", "-scale-to", "400", "-png", str(saved),
+                    str(saved.with_suffix(""))], check=True, timeout=30)
+    with Image.open(saved.with_suffix(".png")) as preview:
+        assert preview.convert("L").getextrema()[1] - preview.convert("L").getextrema()[0] > 100
     dest = ROOT / "output" / "图件测试" / "裁剪.png"
     if dest.exists():
         dest.unlink()

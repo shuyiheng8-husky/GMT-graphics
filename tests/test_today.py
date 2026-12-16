@@ -329,6 +329,26 @@ def test_science_preview_and_script():
     assert made, "脚本没有写出 png"
     assert abs(_png_size(made[0])[0] - fw[0]) <= 2
     native = _native_science(folder)
+    import numpy as np
+
+    def grid(path):
+        code, head, err = gmt("grdinfo", "-Cn", str(path))
+        assert code == 0, err
+        code, text, err = gmt("grd2xyz", str(path), "-Z")
+        assert code == 0, err
+        values = np.array([float(v) for v in text.split()])
+        header = np.array([float(v) for v in head.split()])
+        assert int(header[8] * header[9]) == values.size == 6205
+        return header, values
+
+    ref, expected = grid(ROOT / "work" / "native_science" / "surf.nc")
+    for path in (Path(f["products"]["s"]), fresh / "job" / "s.nc"):
+        header, actual = grid(path)
+        np.testing.assert_array_equal(ref, header)
+        np.testing.assert_array_equal(np.isnan(expected), np.isnan(actual))
+        np.testing.assert_allclose(expected, actual, atol=1e-3, rtol=0, equal_nan=True)
+    native["finite_values"] = int(np.isfinite(expected).sum())
+    native["max_diff_m"] = float(np.nanmax(np.abs(expected - actual)))
     (folder / "原生对照.json").write_text(json.dumps(native, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -384,6 +404,9 @@ def test_chinese_project_keeps_title_and_grid():
     shutil.copy2(png, folder / "结果.png")
     shutil.copy2(Path(res["paths"]["pdf"]), folder / "结果.pdf")
     assert png.stat().st_size > 1000
+    pdf_text = subprocess.run(["pdftotext", "-enc", "UTF-8", str(folder / "结果.pdf"), "-"],
+                              check=True, capture_output=True).stdout.decode("utf-8")
+    assert "西太平洋地形" in "".join(pdf_text.split()), pdf_text[:150]
     script = gmt_modules_ext.workflow_script(ctx(), spec)
     (folder / "流程.sh").write_text(script, encoding="utf-8", newline="\n")
     assert "西太平洋地形" in script

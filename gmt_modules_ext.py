@@ -85,6 +85,8 @@ def judge_result(name: str, code: int, err: str) -> tuple[int, str, str]:
         return code, (f"GMT {name} 程序崩溃：{_CRASH_CODES[ucode]}，没有给出任何说明。"
                       "这是捆绑 GMT 自身的缺陷；即使已生成输出文件，内容也可能不完整，请核对后再用，"
                       "或换一组参数、改用其他模块。"), "crash"
+    if code < 0 or re.search(r"Caught signal number|Segmentation fault|double free|Assertion .+ failed", err or ""):
+        return code or 1, f"GMT {name} 异常终止（{code}），不能使用可能残缺的产物。", "crash"
     if code == 0:
         bad = next((ln.strip() for ln in (err or "").splitlines()
                     if any(m in ln for m in _FATAL_MARKERS) and not _BENIGN_ERRORS.search(ln)), "")
@@ -123,6 +125,35 @@ def _table_rows(path: Path, ncol: int) -> list[tuple[float, ...]]:
         except ValueError:
             continue
     return [r for r in rows if len(r) == ncol]
+
+
+def depth_range(fields: dict) -> tuple[float,float]:
+    """Read untransformed text tables only. Never guess post-transform depth columns."""
+    import math
+    if fields.get("src_table")=="link" or fields.get("extra_args") or any(
+            _flag_active(fields,k) for k in ("i","b","e","q","h","d")):
+        raise ValueError("已启用上游数据或读表选项，请按处理后的深度手动设置色带范围。")
+    path=Path(fields.get("table_path") or "")
+    if not path.is_file():
+        raise ValueError("请先选择震源目录。")
+    low,high=0.0,math.inf
+    if _flag_active(fields,"D"):
+        low,high=map(float,fields["opt_D"].split("/"))
+    start,end=math.inf,-math.inf
+    with path.open("r",encoding="utf-8-sig",errors="replace") as stream:
+        for number,line in enumerate(stream,1):
+            line=line.strip()
+            if not line or line.startswith(("#",">")):
+                continue
+            try:
+                depth=float(line.replace(","," ").split()[2])
+            except (ValueError,IndexError):
+                raise ValueError(f"第 {number} 行无法读取深度，请检查列顺序或表头。") from None
+            if math.isfinite(depth) and low<=depth<=high:
+                start,end=min(start,depth),max(end,depth)
+    if not start<end:
+        raise ValueError("需要至少两个不同的有效深度才能按范围分级。")
+    return start,end
 
 
 def _opt(args: list[str], flag: str) -> str | None:
@@ -207,6 +238,58 @@ def preflight(name: str, args: list[str], cwd: Path | None = None, gmt: str | No
     args = [str(a) for a in args]
     files = _input_files(args, cwd)
     notes: list[str] = []
+
+    if name == "mgd77sniffer" and gmt:
+        for token in args:
+            if token.startswith("-"):
+                continue
+            path = Path(token)
+            if not path.is_absolute() and cwd:
+                path = Path(cwd) / path
+            if not path.is_file() and re.fullmatch(r"[a-zA-Z0-9_-]+", token):
+                located = subprocess.run([gmt,"mgd77path",token],cwd=cwd,env=env,
+                    capture_output=True,timeout=20,text=True,errors="replace")
+                if not located.returncode and located.stdout.strip():
+                    path = Path(located.stdout.strip().splitlines()[0])
+            if path.is_file() and path.suffix.lower()==".mgd77":
+                with path.open("rb") as stream:
+                    for _ in range(24):
+                        stream.readline()
+                    count = sum(1 for _ in range(3) if stream.readline().strip())
+                if count < 3:
+                    raise RuntimeError(f"{path.name} 只有 {count} 条航迹记录，不能可靠进行三点异常检查。请提供更长的航迹。")
+
+    if name == "begin" and env:
+        active = session_dir(env)
+        if active and (active / "gmt.session").is_file():
+            raise RuntimeError("已有绘图会话，先用 end 结束当前图组，或用 figure 新增图件。")
+    if name in ("grdfft", "grdvs30") and gmt and not any(a.startswith("-R") for a in args):
+        for grid in files:
+            if grid.suffix.lower() not in {".nc", ".grd"}:
+                continue
+            info = subprocess.run([gmt, "grdinfo", str(grid), "-Cn", "-M"], cwd=cwd, env=env,
+                                  capture_output=True, timeout=90, text=True, errors="replace")
+            for line in info.stdout.splitlines():
+                columns = line.split()
+                if info.returncode == 0 and len(columns) == 17 and columns[14].isdigit() and int(columns[14]):
+                    if name == "grdvs30":
+                        raise RuntimeError(f"{grid.name} 有 {columns[14]} 个 NaN。缺测地形可能被误算成有效 Vs30，请先裁出有效区域或完成缺测处理。")
+                    raise RuntimeError(f"{grid.name} 有 {columns[14]} 个 NaN。请先检查缺测范围并补齐，不能直接做傅里叶变换。")
+    if files and not any(a.startswith(("-bi", "-i", "-h", "-:")) for a in args):
+        if name in {"mask", "fzanalyzer"} and not any(f.stat().st_size for f in files):
+            raise RuntimeError(f"{name} 的输入文件为空，请提供有效记录。")
+        if len(files) == 1 and files[0].suffix.lower() in {".txt", ".xyz", ".csv", ".tsv"}:
+            if name == "contour" and not any(a.startswith("-E") for a in args):
+                points = sorted(set(_table_rows(files[0], 2)))
+                if len(points) < 3 or _collinear(points):
+                    raise RuntimeError("contour 需要至少三个不共线的有效点才能构建三角网。")
+            if name in ("meca", "coupe") and any(a.startswith("-Sa") for a in args) and "-Fo" not in args:
+                if not _table_rows(files[0], 7):
+                    raise RuntimeError(f"{name} -Sa 需要 X、Y、深度、走向、倾角、滑动角和震级七列。")
+            if name == "ternary" and not any(sum(r) != 0 for r in _table_rows(files[0], 3)):
+                raise RuntimeError("ternary 没有可归一化的记录，三个分量的和不能为零。")
+    if name == "x2sys_solve" and files and not files[0].stat().st_size:
+        raise RuntimeError("交叉点表为空，无法求解测线改正量。")
 
     if name == "docs":
         topic = next((a for a in args if not a.startswith("-")), "")
@@ -367,7 +450,10 @@ def cjk_env() -> dict[str, str]:
     """返回画中文所需的 GMT_USERDIR / GS_LIB；找不到中文字体时返回空字典。"""
     if "ready" in _CJK_DONE:
         return {k: v for k, v in _CJK_DONE.items() if k != "ready"}
-    font = _cjk_font_file() if os.name == "nt" else None
+    custom = os.environ.get("GMT_APP_CJK_FONT")
+    font = Path(custom) if custom else (_cjk_font_file() if os.name == "nt" else None)
+    if font and not font.is_file():
+        font = None
     if font is None:
         _CJK_DONE["ready"] = ""
         return {}
@@ -391,8 +477,16 @@ def cjk_env() -> dict[str, str]:
     cid = f"/AppCJK << /FileType /TrueType /Path ({font.as_posix()}) {sub}/CSI [(GB1) 5] >> ;\n"
     if not (gs / "cidfmap").is_file() or (gs / "cidfmap").read_text("ascii", "replace") != cid:
         (gs / "cidfmap").write_text(cid, encoding="ascii")
-    _CJK_DONE.update(ready="1", GMT_USERDIR=str(home), GS_LIB=str(gs))
-    return {"GMT_USERDIR": str(home), "GS_LIB": str(gs)}
+    dirs = [str(gs)]
+    cmap = Path("/usr/share/poppler/cMap/Adobe-GB1")
+    if os.name != "nt" and cmap.is_dir():
+        resources = gs / "Resource"
+        resources.mkdir(exist_ok=True)
+        if not (resources / "CMap").exists():
+            (resources / "CMap").symlink_to(cmap, target_is_directory=True)
+        dirs.append(str(resources))
+    _CJK_DONE.update(ready="1", GMT_USERDIR=str(home), GS_LIB=os.pathsep.join(dirs))
+    return {"GMT_USERDIR": str(home), "GS_LIB": os.pathsep.join(dirs)}
 
 
 def apply_cjk_env(env: dict) -> dict:
@@ -408,12 +502,15 @@ def apply_cjk_env(env: dict) -> dict:
 
 
 def cjk_font_args() -> list[str]:
-    f = CJK_FONT
+    f = CJK_FONT if os.name == "nt" else "AppCJK--UniGB-UTF8-H"
     # 刻度字体不动：中文字体里没有 GMT 画度符号用的环形字形，换了会变成乱码
     return ["set", "FONT_TITLE", f"16p,{f},black", "FONT_LABEL", f"12p,{f},black"]
 
 
 def _stage_root() -> Path:
+    if os.name != "nt":
+        import tempfile
+        return Path(tempfile.gettempdir()) / f"gmt_stage_{os.getuid()}"
     for cand in (Path(r"C:\Users\Public\gmt_stage"), Path(r"C:\gmt_stage")):
         if not _non_ascii(str(cand)):
             cand.mkdir(parents=True, exist_ok=True)
@@ -456,7 +553,7 @@ def classify_token(token: str) -> str:
 
 def _drive_path(token: str) -> bool:
     body = token[2:] if len(token) > 2 and token[0] == "-" and token[1].isalpha() else token
-    return bool(re.match(r"^[A-Za-z]:[\\/]", body))
+    return Path(body).is_absolute() or bool(re.match(r"^[A-Za-z]:[\\/]", body))
 
 
 def _nocolon_path(token: str, cwd: Path) -> str:
@@ -524,7 +621,8 @@ def stage_call(args: list[str], cwd: Path, module: str = "") -> tuple[list[str],
             continue
         kind = classify_token(token)
         # 还不存在的中文输出路径（如 -G结果.nc）也要先写到 ASCII 目录，结束后再拷回
-        if kind == "missing" and _non_ascii(token) and token[:2] in _OUTPUT_FLAGS:
+        if _non_ascii(token) and ((kind == "missing" and token[:2] in _OUTPUT_FLAGS)
+                                  or (module in _GRID_WRITERS and token.startswith("-G"))):
             new_args.append(token[:2] + park_out(token[2:]))
             continue
         if kind in ("text", "missing") or not _non_ascii(token):
@@ -658,8 +756,7 @@ _FRAME_MODS = ("+t", "+g", "+b", "+n", "+o", "+w", "+x", "+y", "+z", "+i")
 
 
 def split_frame_args(args: list[str]) -> list[str]:
-    """GMT 6.7 的实测规则：
-    - 刻度间隔和 +修饰符不能写在同一个 -B（-Baf+tX、-By+lm 都报错）；
+    """显式指定 x、y、z 轴时，保留每根轴的标签与单位。
     - 单独的 -B+tX 与 -BWSne 同时出现时报错，-B+lX 则可以；
     - -BWSne+tX 合法，但 -BWSne+lX（只有轴标签、没有标题）报错。
     所以标题 +t 等边框修饰符放到边框 -B 上；轴标签 +l、单位 +u 等放到第一个间隔 -B 上，没有就用 -Bp。"""
@@ -681,6 +778,15 @@ def split_frame_args(args: list[str]) -> list[str]:
             body = s[2:]
             cut = body.find("+")
             head = body[:cut]
+            if re.match(r"^[ps]?[xyz]", head):
+                own = []
+                for modifier in re.findall(r"\+[^+]*", body[cut:]):
+                    if modifier[1:2] in ("l", "L", "p", "s", "S", "u"):
+                        own.append(modifier)
+                    else:
+                        frame_mods += modifier
+                parsed.append("-B" + head + "".join(own))
+                continue
             split_mods(body[cut:])
             # 纯边框字母的 -B 先原样保留，最后再挂边框修饰符
             parsed.append("-B" + head if head else None)
@@ -770,6 +876,11 @@ def build_module_command(mod: dict, fields: dict, files: dict, uploads: Path, jo
             enabled = str(on_raw).lower() in ("1", "true", "on", "yes")
         if not enabled:
             continue
+        import gmt_semantics
+        from param_guide import problem
+        warning = problem(gmt_semantics.param_help(mod["name"], fl) or {}, val)
+        if warning:
+            raise RuntimeError(f"{mod['name']} -{fl} · {warning}")
         if opt.get("type") == "checkbox":
             args.append(f"-{fl}")
         elif val == "":
@@ -801,6 +912,13 @@ def build_module_command(mod: dict, fields: dict, files: dict, uploads: Path, jo
         if any(ch in sub for ch in ";&|<>`$"):
             raise RuntimeError("子命令含非法 shell 字符")
         args = tokenize(sub) + args
+
+    # GMT 6.7: GDAL Translate with -outsize needs GDAL I/O on both sides.
+    if (mod["name"] == "grdgdal" and "-Atranslate" in args
+            and any(a.startswith("-F") and "-outsize" in a for a in args)
+            and not any(a.startswith("-M") for a in args)
+            and fields.get("opt_M_on") != "0"):
+        args.append("-M")
 
     grids = fields.get("_grids")
     if isinstance(grids, list):
@@ -978,6 +1096,7 @@ def run_module(ctx: dict, fields: dict, files: dict) -> dict:
         "module": name,
         "title": mod.get("title"),
         "command": cmd_preview,
+        "jobdir": str(jobdir),
         "log": log.text(),
         "stdout": stdout_text[:20000],
         "out_file": out_file or None,
@@ -1175,7 +1294,7 @@ _TABLE_WRITERS = {"blockmean", "blockmedian", "blockmode", "grdtrack", "grd2xyz"
                   "mgd77list", "x2sys_cross", "x2sys_datalist", "x2sys_list", "x2sys_report", "x2sys_solve", "x2sys_get"}
 _CPT_WRITERS = {"makecpt", "grd2cpt"}
 _KNOWN_SAMPLES = {
-    "sample_grid_wpac.grd", "sample_xyz_wpac.txt", "overlay_points.txt", "wpac_120_160_10m.grd",
+    "mechanisms_aki.txt", "sample_grid_wpac.grd", "sample_xyz_wpac.txt", "overlay_points.txt", "wpac_120_160_10m.grd",
 }
 
 
@@ -1199,6 +1318,8 @@ def module_ports(mod: dict | None) -> dict:
         else:
             ptype = "text"
         ins.append(_port(pid, ptype, str(pos.get("label") or pid)[:16]))
+    if name in ("meca","coupe"):
+        ins.append(_port("cpt","cpt","深度色标"))
     if plotting:
         if not any(p["type"] == "layer" for p in ins):
             ins.insert(0, _port("layer", "layer", "输入图层"))
@@ -1263,7 +1384,7 @@ def relocate_sample(path: str, root: Path) -> str:
         return path
     p = Path(path)
     if p.is_file():
-        return str(p)
+        return str(p.resolve())
     name = p.name
     if name in _KNOWN_SAMPLES:
         cand = root / "sample" / name
@@ -1622,13 +1743,13 @@ def _assemble_friendly(name: str, fields: dict) -> dict:
         w = (fields.get("width_cm") or "12").strip() or "12"
         fields["opt_D"] = f"JBC+w{w}c/0.35c+o0/0.7c+h"
         fields["opt_D_on"] = "1"
-        if not (fields.get("opt_B") or "").strip():
+        if fields.get("show_frame") != "0" and not (fields.get("opt_B") or "").strip():
             fields["opt_B"] = "af"
             fields["opt_B_on"] = "1"
     elif name == "colorbar" and (fields.get("bar_pos") or "") == "right" and not (fields.get("opt_D") or "").strip():
         fields["opt_D"] = "JRM+w8c/0.35c+o0.55c/0"
         fields["opt_D_on"] = "1"
-        if not (fields.get("opt_B") or "").strip():
+        if fields.get("show_frame") != "0" and not (fields.get("opt_B") or "").strip():
             fields["opt_B"] = "af"
             fields["opt_B_on"] = "1"
     return fields
@@ -1718,6 +1839,8 @@ def _apply_ports(mod: dict, fields: dict, incoming: list[dict], products: dict, 
             if str(fields.get("hillshade", "")) == "0":
                 fields["opt_I_on"] = "0"
                 continue
+            if choice == "manual":
+                continue
             if paths and choice != "file":
                 fields["opt_I"] = paths[-1]
                 fields["opt_I_on"] = "1"
@@ -1730,6 +1853,8 @@ def _apply_ports(mod: dict, fields: dict, incoming: list[dict], products: dict, 
             fields["infile_path"] = paths[-1]
     if str(fields.get("hillshade", "")) == "0":
         fields["opt_I_on"] = "0"
+    elif fields.get("src_intensity") == "manual":
+        pass
     elif (fields.get("intensity_path") or "").strip() and (fields.get("src_intensity") or "") == "file":
         fields["opt_I"] = fields["intensity_path"].strip()
         fields["opt_I_on"] = "1"
@@ -2144,13 +2269,10 @@ def _bash_path(text: str) -> str:
 
 
 def _qarg(text: str) -> str:
-    text = str(text).replace("\\", "/")
-    if any(ch in text for ch in " \t"):
-        return '"' + text.replace('"', '\\"') + '"'
-    return text
+    return shlex.quote(str(text).replace("\\", "/"))
 
 
-def workflow_script(ctx: dict, spec: dict) -> str:
+def workflow_script(ctx: dict, spec: dict, *, assets: Path | None = None) -> str:
     """生成与当前工作流一致的现代模式脚本，不调用绘图。"""
     catalog = ctx.get("catalog") or {}
     nodes_in = spec.get("nodes") or []
@@ -2292,48 +2414,51 @@ def workflow_script(ctx: dict, spec: dict) -> str:
                         fields["opt_J_on"] = "1"
         return _resolve_cpt_fields(ctx, fields)
 
-    staged_files: list[str] = []
-
-    def _shell_path(token: str) -> tuple[list[str], str]:
-        """非英文的文件路径先复制到 ASCII 工作目录。标题之类的文字原样留下。"""
-        kind = classify_token(token)
-        prefix = ""
-        body = token
-        if len(token) > 2 and token[0] == "-" and token[1].isalpha():
-            prefix, body = token[:2], token[2:]
-        if kind in ("text", "missing") or not _non_ascii(body):
-            return [], token
-        suffix = Path(body).suffix.lower() or ".dat"
-        slot = len(staged_files) + 1
-        staged_files.append(body)
-        if kind == "infile":
-            name = f"in{slot}{suffix}"
-            prep = [f'cp {_qarg(_bash_path(body))} "$WORK/job/{name}"']
-        else:
-            name = f"out{slot}{suffix}"
-            prep = []
-        return prep, prefix + f"$WORK/job/{name}"
+    staged = {}
+    generated = {}
 
     def emit(name: str, args: list[str], redir: str = "") -> str:
-        prep_lines = []
-        cooked = []
+        prep, cooked, post = [], [], []
+
+        def output(path):
+            # 结果即使已存在也不能当作输入打包。下游读取本次生成的文件。
+            if path.startswith("job/"):
+                return path
+            if path not in generated:
+                ext = Path(path).suffix
+                if not re.fullmatch(r"\.[A-Za-z0-9]+", ext):
+                    ext = ".dat"
+                generated[path] = f"job/out{len(generated)+1}{ext}"
+            local = generated[path]
+            if assets is None:
+                post.append(f"cp -- {_qarg(local)} {_qarg(_bash_path(path))}")
+            return local
+
         for arg in args:
-            prep, token = _shell_path(arg)
-            prep_lines.extend(prep)
-            cooked.append(token)
-        if redir and _non_ascii(redir) and classify_token(redir) != "text":
-            suffix = Path(redir).suffix.lower() or ".dat"
-            slot = len(staged_files) + 1
-            staged_files.append(redir)
-            local = f"$WORK/job/out{slot}{suffix}"
-            prep_lines.append(f'cp {local} {_qarg(redir)}')
-            redir_use = local
-        else:
-            redir_use = redir
-        body = "gmt " + name + ((" " + " ".join(_qarg(a) for a in cooked)) if cooked else "")
-        if redir_use:
-            body += " > " + _qarg(redir_use)
-        return "\n".join(prep_lines + [body])
+            prefix = arg[:2] if re.match(r"^-[a-zA-Z].", arg) else ""
+            body = arg[len(prefix):].replace("\\", "/")
+            if name in _GRID_WRITERS and prefix == "-G":
+                body = output(body)
+            elif body in generated:
+                body = generated[body]
+            elif not body.startswith("job/") and classify_token(arg) == "infile" and (assets or _non_ascii(body)):
+                if body not in staged:
+                    suffix = Path(body).suffix
+                    if not re.fullmatch(r"\.[A-Za-z0-9]+", suffix):
+                        suffix = ".dat"
+                    filename = f"in{len(staged)+1}{suffix}"
+                    staged[body] = "job/" + filename
+                    source = _qarg(_bash_path(body))
+                    if assets:
+                        shutil.copy2(body, assets / filename)
+                        source = '"$HERE"/' + _qarg(assets.name + "/" + filename)
+                    prep.append(f'cp -- {source} {_qarg(staged[body])}')
+                body = staged[body]
+            cooked.append(_qarg(prefix + body))
+        command = " ".join(["gmt", name, *cooked])
+        if redir:
+            command += " > " + _qarg(output(redir))
+        return "\n".join(prep + [command] + post)
 
     problems: list[str] = []
     lines = [
@@ -2343,7 +2468,9 @@ def workflow_script(ctx: dict, spec: dict) -> str:
         'HERE="$(cd "$(dirname "$0")" && pwd)"',
         'WORK="$HERE"',
         "if printf '%s' \"$HERE\" | LC_ALL=C grep -q '[^ -~]'; then",
-        '  WORK="/c/Users/Public/gmt_stage/script$$"',
+        '  stage=/tmp',
+        '  if [[ -d /c/Users/Public ]]; then stage=/c/Users/Public; fi',
+        '  WORK="$(mktemp -d "$stage/gmt.XXXXXXXX")"',
         "fi",
         'mkdir -p "$WORK/job"',
         'cd "$WORK"',
@@ -2352,7 +2479,7 @@ def workflow_script(ctx: dict, spec: dict) -> str:
         "# 运行前把捆绑的 gmt/bin 放进 PATH，并让 GMT_SHAREDIR 指向 gmt/share。",
     ]
     fonts = cjk_env()
-    if fonts:
+    if fonts and not assets:
         lines += [
             "# 中文字体：GMT_USERDIR 里的 PSL_custom_fonts.txt 登记字体名，GS_LIB 里的 cidfmap 指向系统字体文件。",
             f'export GMT_USERDIR="${{GMT_USERDIR:-{_bash_path(fonts["GMT_USERDIR"])}}}"',
@@ -2378,7 +2505,7 @@ def workflow_script(ctx: dict, spec: dict) -> str:
             redir = ""
             if str(fields.get("redirect_stdout", "")).lower() in ("1", "true", "on", "yes") and (fields.get("out_file") or "").strip():
                 redir = str(fields["out_file"]).replace("\\", "/")
-            lines.extend(emit(name, args, redir).splitlines())
+            lines.append(emit(name, args, redir))
             products[nid] = _collect_products(n["mod"], fields, assume=True)
             continue
         root = sid[4:]
@@ -2387,7 +2514,7 @@ def workflow_script(ctx: dict, spec: dict) -> str:
         fig_i += 1
         png_name = fig_base if fig_i == 1 else f"{fig_base}_{fig_i}"
         lines.append(f"gmt begin {png_name} png,pdf E{dpi}")
-        if any(_non_ascii(json.dumps(nodes[i]["fields"], ensure_ascii=False)) for i in ordered):
+        if fonts and any(_non_ascii(json.dumps(nodes[i]["fields"], ensure_ascii=False)) for i in ordered):
             font_set = cjk_font_args()
             lines.append("  gmt set " + " ".join(f'"{a}"' if "," in a else a for a in font_set[1:]))
         for nid in ordered:
@@ -2403,9 +2530,15 @@ def workflow_script(ctx: dict, spec: dict) -> str:
         if problems:
             break
         lines.append("gmt end")
-        lines.append('if [ "$WORK" != "$HERE" ]; then')
-        lines.append('  find "$WORK" -maxdepth 1 -type f \\( -name "*.png" -o -name "*.pdf" -o -name "*.nc" -o -name "*.cpt" -o -name "*.txt" \\) -exec cp -f {} "$HERE"/ \\;')
-        lines.append("fi")
+    lines.extend([
+        'if [ "$WORK" != "$HERE" ]; then',
+        '  mkdir -p "$HERE/job"',
+        '  cp -R "$WORK/job/." "$HERE/job/"',
+        '  for output in "$WORK"/*; do',
+        '    if [[ -f "$output" ]]; then cp -- "$output" "$HERE/"; fi',
+        '  done',
+        'fi',
+    ])
     if problems:
         fail = [
             "#!/usr/bin/env bash",

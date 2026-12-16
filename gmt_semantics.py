@@ -10,7 +10,7 @@ from pathlib import Path
 # 也只作为普通文本，避免把测线中心、收敛阈值、湖泊填色误当成色标。
 CPT_CARD = {
     "makecpt", "grd2cpt", "grdimage", "grdview", "grdvector", "grdbarb",
-    "colorbar", "grdmix", "plot", "plot3d", "barb", "events", "meca",
+    "colorbar", "grdmix", "plot", "plot3d", "barb", "events", "meca", "coupe",
     "rose", "ternary", "velo", "histogram", "gmt2kml", "grd2kml",
 }
 PROJ_CARD = {"mapproject", "grdproject"}
@@ -98,8 +98,14 @@ def help_data() -> dict:
     if _HELP is None:
         try:
             _HELP = json.loads(_data_path("gmt_help_zh.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            _HELP = {"modules": {}, "params": {}, "positionals": {}, "fields": {}}
+            from help_updates import UPDATES
+            for key, patch in UPDATES.items():
+                if key in _HELP["params"]:
+                    _HELP["params"][key].update(patch)
+            from param_guide import enrich
+            enrich(_HELP["params"])
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("中文帮助库缺失或损坏，请重新解压完整程序包。") from exc
     return _HELP
 
 
@@ -152,6 +158,8 @@ def _contour_doc(doc: str) -> bool:
 
 def role_of(name: str, flag: str, doc: str, opt_type: str, plotting: bool) -> str:
     d = _low(doc)
+    if name == "coupe" and flag == "C":
+        return "cpt"
     if flag == "C" and _contour_doc(doc):
         return "contour"
     if flag == "C" and _cpt_doc(doc):
@@ -390,6 +398,7 @@ def help_packet(name: str, flag: str | None = None, key: str | None = None) -> d
         packet["option"] = {
             "flag": flag,
             "role": role,
+            "title": entry.get("title", ""),
             "zh": matched["zh"] if matched else translate(doc, name, flag),
             "doc": entry.get("orig") or doc,
             "default": entry.get("unset") or _default_from(doc),

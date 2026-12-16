@@ -166,3 +166,20 @@ def test_abandon_session_removes_dir_without_running_gmt(tmp_path):
     ext.abandon_session(str(tmp_path / "no_such_gmt.exe"), tmp_path, env)
     assert not sdir.exists()
     assert ext.session_dir({}) is None
+
+
+def test_axis_units_stay_with_their_axes():
+    args = ["-Bxaf+l深度", "-DJBC", "-By+lm"]
+    assert ext.split_frame_args(args) == args
+    assert ext.split_frame_args(["-Bxaf+l距离+t剖面", "-Byaf+u米"]) == [
+        "-Bxaf+l距离", "-Byaf+u米", "-B+t剖面"]
+
+
+def test_nested_begin_does_not_replace_an_active_session(tmp_path):
+    env = {"GMT_USERDIR": str(tmp_path), "GMT_SESSION_NAME":"first"}
+    folder = ext.session_dir(env)
+    folder.mkdir(parents=True)
+    marker = _write(folder / "gmt.session", "figA png")
+    with pytest.raises(RuntimeError, match="已有绘图会话"):
+        ext.preflight("begin", ["figB", "png"], tmp_path, env=env)
+    assert marker.read_text().strip() == "figA png"

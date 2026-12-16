@@ -16,6 +16,7 @@ import cpt_colors
 import gmt_icons
 import gmt_modules_ext
 import gmt_semantics
+import param_guide
 import server
 from PyQt5.QtCore import QByteArray, QMimeData, QPoint, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import (
@@ -178,7 +179,7 @@ SHORTCUTS_TEXT = """快捷键
   6. 中文路径或空格：软件会自动中转到 C:\\Users\\Public\\gmt_stage 运行，不需要手动改名。
   7. 运行很慢或想中止：工具栏「停止」。中止后图窗不会显示旧结果。
   8. 程序意外关闭：重新打开后所有工作流页会自动恢复；已保存的工程文件不受影响。
-  9. mlconverter 在 GMT 6.7.0 里不可用（gmt 报找不到该模块），节点会保留但无法运行。
+  9. mlconverter 在当前验证中未能完成磁性时换算。请勿把输出用于科学解释。
 """
 
 
@@ -194,14 +195,16 @@ def help_text(module: str, flag: str | None, key: str | None = None) -> str:
     ]
     entry = packet.get("field") or packet.get("option")
     if entry:
-        head = entry.get("label") or f"参数 -{entry['flag']}"
-        if entry.get("syntax") and "label" not in entry:
-            head += f"    语法 {entry['syntax']}"
-        lines += ["", head]
-        for k, label in gmt_semantics.HELP_SECTIONS:
+        title = entry.get("title") or entry.get("label", "")
+        lines = [f"{packet['cn']}   ·   {module}  {('-' + flag) if flag else ''}    {title}", ""]
+        sections = dict(gmt_semantics.HELP_SECTIONS)
+        for k in ("zh", "fill", "example", "unset", "unit", "range", "depends", "errors", "orig"):
             text = (entry.get(k) or "").strip()
+            if k == "orig" and entry.get("syntax"):
+                lines += ["", "GMT 语法    " + entry["syntax"]]
             if text:
-                lines += [f"【{label}】", text]
+                lines += [f"【{sections[k]}】", text, ""]
+        lines.pop()
     else:
         lines += ["", "在任一参数的标签或输入框上右键（或按 F1），看这一项自己的说明。",
                   f"示例  {packet.get('example') or ''}",
@@ -1523,6 +1526,17 @@ class ClassicDialog(QDialog):
         form.addRow("路径", wrap)
         form.addRow("投影", self.proj)
         form.addRow("图宽 cm", self.width)
+        self.lambert = {}
+        for key, label in (("lon0","中央经线 °"),("lat0","原点纬度 °"),("lat1","第一标准纬线 °"),("lat2","第二标准纬线 °")):
+            self.lambert[key] = QLineEdit()
+            form.addRow(label, self.lambert[key])
+
+        def update_fields():
+            for field in self.lambert.values():
+                for widget in (field, form.labelForField(field)):
+                    widget.setVisible(self.proj.currentData() == "L")
+        self.proj.currentIndexChanged.connect(update_fields)
+        update_fields()
         box = QHBoxLayout()
         for w, name in ((self.west, "西"), (self.east, "东"), (self.south, "南"), (self.north, "北")):
             w.setPlaceholderText(name)
@@ -1543,6 +1557,48 @@ class ClassicDialog(QDialog):
         buttons.addWidget(go)
         buttons.addWidget(cancel)
         form.addRow(buttons)
+        self.hint = QPlainTextEdit()
+        self.hint.setReadOnly(True)
+        self.hint.setMaximumHeight(130)
+        self.hint.hide()
+        form.addRow(self.hint)
+
+        def bind(widget, text):
+            def reveal(*args):
+                self.hint.setPlainText(text)
+                self.hint.show()
+            for w in [widget, form.labelForField(widget), *widget.findChildren(QWidget)]:
+                if w:
+                    w.setContextMenuPolicy(Qt.CustomContextMenu)
+                    w.customContextMenuRequested.connect(reveal)
+                    shortcut = QShortcut(QKeySequence("F1"), w)
+                    shortcut.setContext(Qt.WidgetShortcut)
+                    shortcut.activated.connect(reveal)
+
+        bind(self.source, "内置地形使用随程序提供的数据。选本机文件后点浏览，指定网格或 XYZ 表。")
+        bind(wrap, help_text("grdimage", None, "infile_path"))
+        bind(self.proj, help_text("grdimage", "J", "proj_code"))
+        bind(self.width, help_text("grdimage", "J", "width_cm"))
+        for key, field in self.lambert.items():
+            bind(field, help_text("grdimage", "J", "proj_" + key))
+        bind(form.labelForField(region), help_text("grdimage", "R"))
+        for key, field in zip("wesn", (self.west,self.east,self.south,self.north)):
+            bind(field, help_text("grdimage", "R", "region_" + key))
+        bind(self.cpt, help_text("grdimage", "C"))
+        bind(self.coast, "勾选后叠加海岸线，便于区分海陆。取消后只隐藏线条，网格值不变。")
+        bind(self.bar, "勾选后画出颜色对应的数值范围，便于读图。取消不改变底图配色。")
+        bind(self.title, "填图件标题，例如西太平洋水深。留空不显示标题。请核对 PDF 中文字形。")
+        bind(self.dpi, "每英寸像素数，范围 72 到 1200。由 150 调到 300 时，固定纸面宽度下像素宽度约翻倍。")
+
+    def accept(self):
+        if self.proj.currentData() == "L":
+            params = {"proj_" + k:v.text().strip() for k,v in self.lambert.items()}
+            _, errors = gmt_modules_ext.projection_arg(dict(params, proj_code="L", width_cm=self.width.text()))
+            if errors:
+                self.hint.setPlainText("、".join(errors))
+                self.hint.show()
+                return
+        super().accept()
 
     def _browse(self):
         path, _ = QFileDialog.getOpenFileName(self, "选择数据", str(_root()))
@@ -1552,6 +1608,7 @@ class ClassicDialog(QDialog):
 
     def fields(self) -> dict:
         return {
+            **({k:v.text().strip() for k,v in self.lambert.items()} if self.proj.currentData()=="L" else {}),
             "source": self.source.currentData(), "path": self.path.text().strip(), "kind": "auto",
             "spacing": "0.1", "xyz_method": "blockmedian", "proj": self.proj.currentData(),
             "width": self.width.text().strip() or "15", "west": self.west.text().strip(),
@@ -1592,7 +1649,21 @@ QTabBar::tab:selected { color: #2f6fed; border-bottom: 2px solid #2f6fed; }
 QStatusBar { background: #fff; color: #5c6570; border-top: 1px solid #e6e8eb; }
 QSplitter::handle { background: #e6e8eb; }
 QLabel#section { color: #6b7280; font-weight: 600; }
-QLabel#hint { color: #8b95a1; }
+QLabel#hint { color: #526778; }
+QWidget#paramSheet { background: #f2f5f8; }
+QFrame#option { background: #ffffff; border: 1px solid #dce3eb; border-radius: 7px; }
+QLabel#flag { font-family: Consolas, monospace; font-weight: bold; padding: 2px 5px; color: #135a86; background: #e6f1fa; border-radius: 4px; }
+QLabel#optionTitle { color: #19344c; font-weight: 600; }
+QLabel#detail { color: #455d70; }
+QPushButton#guide { border: none; color: #14628a; padding: 2px; background: transparent; }
+QPushButton#guide:hover { color: #004d77; text-decoration: underline; }
+QPushButton#pick { padding: 3px 6px; color: #195974; background: #eef6f8; border: 1px solid #d6e8ed; border-radius: 4px; }
+QPushButton#pick:hover { background: #d7ebf3; }
+QPushButton#pick:checked { color: white; background: #126485; border-color: #126485; }
+QLabel#invalid { color: #aa341e; }
+QLineEdit:focus, QComboBox:focus { border: 1px solid #25799d; }
+QLineEdit#optValue { padding: 5px 7px; border: 1px solid #cbd7e1; background: #fbfcfe; }
+QLineEdit#optValue:focus { border: 1px solid #167ba5; background: white; }
 QWidget#paramCard { background: #f7f8fa; border: 1px solid #e6e8eb; border-radius: 8px; }
 QLabel#fieldLabel { color: #374151; }
 QListWidget#cptList::item { height: 24px; padding: 2px 4px; }
@@ -1637,6 +1708,7 @@ class CptField(QWidget):
         self.bar = QLabel()
         self.bar.setFixedHeight(16)
         self.current = QLabel("")
+        self.current.setWordWrap(True)
         self.current.setObjectName("hint")
         row = QHBoxLayout()
         imp = QPushButton("导入 CPT")
@@ -1693,7 +1765,7 @@ class CptField(QWidget):
             self.current.setText(f"{found.get('source') or ''}  {found['value']}  ·  {found['stops']} 个色段" + (f"  ·  {extra}" if extra else ""))
         elif value:
             self.bar.setPixmap(ramp_pixmap([], 220, 14))
-            self.current.setText(f"{value} 不在色标目录里，不会拿别的色带冒充")
+            self.current.setText(f"外部色标 · {value}")
         else:
             self.bar.setPixmap(ramp_pixmap([], 220, 14))
             self.current.setText("还没有选择色标")
@@ -1812,7 +1884,24 @@ class ScriptWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "保存 GMT 脚本", str(_root() / "output" / "workflow.gmt"), "GMT 脚本 (*.gmt *.sh)")
         if not path:
             return
-        Path(path).write_text(self.edit.toPlainText(), encoding="utf-8")
+        dest = Path(path)
+        assets = dest.with_name("inputs_" + uuid.uuid4().hex[:10])
+        try:
+            assets.mkdir()
+            script = gmt_modules_ext.workflow_script(_ctx(), self.host.snapshot(), assets=assets)
+            if not any(assets.iterdir()):
+                assets.rmdir()
+            dest.write_text(script, encoding="utf-8", newline="\n")
+            self.edit.setPlainText(script)
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "保存脚本失败", str(exc))
+
+
+ALIASES = {"pscoast": "coast", "psscale": "colorbar", "psxy": "plot",
+           "psxyz": "plot3d", "psbasemap": "basemap", "pstext": "text",
+           "pslegend": "legend", "psclip": "clip", "pscontour": "contour",
+           "pshistogram": "histogram", "psimage": "image", "psrose": "rose",
+           "pswiggle": "wiggle", "psmask": "mask", "pssolar": "solar"}
 
 
 class HelpWindow(QMainWindow):
@@ -1850,7 +1939,7 @@ class HelpWindow(QMainWindow):
         parts = self.find.text().replace("-", " ").split()
         if not parts:
             return
-        name = parts[0]
+        name = ALIASES.get(parts[0].lower(), parts[0])
         if gmt_semantics.module(name) is None:
             hits = [n for n in gmt_semantics._mods() if name.lower() in n.lower()
                     or name in (gmt_semantics.module_help(n).get("cn") or "")]
@@ -2077,17 +2166,25 @@ class MainWindow(QMainWindow):
         self.param_tabs.addTab(self._scroll(self.common), gmt_icons.icon("region", 16, "#1f4e89"), "常用")
         self.param_tabs.addTab(self._scroll(self.advanced), gmt_icons.icon("table", 16, "#1f4e89"), "格式")
         self.param_tabs.addTab(self.command, gmt_icons.icon("code", 16, "#1f4e89"), "命令")
+        for sheet in (self.common, self.advanced):
+            sheet.setObjectName("paramSheet")
+            sheet.setAttribute(Qt.WA_StyledBackground)
         self.common_layout = QVBoxLayout(self.common)
         self.common_layout.setContentsMargins(12, 8, 12, 12)
         self.adv_layout = QVBoxLayout(self.advanced)
         self.adv_layout.setContentsMargins(12, 8, 12, 12)
         rv.addLayout(head)
+        self.param_search = QLineEdit()
+        self.param_search.setPlaceholderText("查找参数名或选项，如 节面、-T")
+        self.param_search.setClearButtonEnabled(True)
+        self.param_search.textChanged.connect(self._filter_params)
+        rv.addWidget(self.param_search)
         rv.addWidget(self.param_tabs, 1)
 
         self.split.addWidget(left)
         self.split.addWidget(mid)
         self.split.addWidget(right)
-        self.split.setSizes([240, 860, 340])
+        self.split.setSizes([226, 818, 396])
         self.split.setCollapsible(0, True)
         self.split.setCollapsible(2, True)
         root.addWidget(self.split, 1)
@@ -2210,7 +2307,8 @@ class MainWindow(QMainWindow):
         self.st_gmt.setText(f"GMT {ver}")
         self.count_lab.setText(f"{n} 个模块")
         if not server.GMT:
-            QMessageBox.warning(self, "GMT 绘图", "没有找到 gmt.exe。请把 gmt 文件夹放在程序旁边。")
+            self.st_gmt.setText("未找到 GMT · 无法运行")
+            self.st_gmt.setToolTip("请恢复程序旁的 gmt/bin/gmt.exe 和 gmt/share 后重启。仍可编辑及保存工程。")
 
     def _fill_tree(self, text: str = ""):
         query = (text if isinstance(text, str) else self.search.text()).strip().lower()
@@ -2227,7 +2325,7 @@ class MainWindow(QMainWindow):
                 m.get("name") or "", _cn(m.get("name") or ""), m.get("title") or "",
                 m.get("category_label") or "", KEYS.get(m.get("name") or "", ""),
             ]).lower()
-            return query in blob
+            return query in blob or any(query in old and new == m["name"] for old, new in ALIASES.items())
 
         def add_mod(parent, m):
             if not match(m):
@@ -2467,6 +2565,7 @@ class MainWindow(QMainWindow):
         return None
 
     def _show_empty(self):
+        self.param_search.clear()
         self._clear_layout(self.common_layout)
         lab = QLabel("在画布上点一个节点，这里改它的参数。浏览左侧模块不会改掉当前节点。")
         lab.setWordWrap(True)
@@ -2488,6 +2587,7 @@ class MainWindow(QMainWindow):
 
     def _build_form(self, node: FlowNode):
         self._building = True
+        self.param_search.clear()
         self._clear_layout(self.common_layout)
         self._clear_layout(self.adv_layout)
         self.param_icon.setPixmap(gmt_icons.icon(gmt_icons.module_kind(node.module), 16, "#1f4e89").pixmap(16, 16))
@@ -2526,7 +2626,7 @@ class MainWindow(QMainWindow):
         ports = gmt_modules_ext.module_ports(_mod(node.module))["in"]
         file_ports = [p for p in ports if p["type"] != "layer"]
         if not file_ports:
-            self.common_layout.addWidget(QLabel("这个模块不吃数据文件，只参与图层顺序。"))
+            self.common_layout.addWidget(QLabel("此节点无需连接输入文件。"))
         for port in file_ports:
             if port["type"] == "cpt":
                 continue
@@ -2635,54 +2735,23 @@ class MainWindow(QMainWindow):
         if gmt_semantics.binds_cpt(node.module):
             self._cpt_card(node)
         if node.module in ("grdimage", "grdview"):
-            shade = QCheckBox("用上游阴影。没有连线时，GMT 按默认方位计算")
-            shade.setChecked(node.fields.get("hillshade", "0") == "1")
-            shade.toggled.connect(lambda on, n=node: self._set(n, "hillshade", "1" if on else "0"))
-            frame = QCheckBox("画经纬网和边框（-Baf）")
-            frame.setChecked(node.fields.get("show_frame", "1") != "0")
-            frame.toggled.connect(lambda on, n=node: self._set(n, "show_frame", "1" if on else "0"))
+            shade = QCheckBox("使用连接的阴影网格")
+            shade.setChecked(node.fields.get("hillshade")=="1" and node.fields.get("src_intensity")=="link")
+            def use_link(on):
+                self._push_undo()
+                node.fields.update(hillshade="1" if on else "0",src_intensity="link",opt_I_on="0",opt_I="")
+                self._refresh_cmd(node)
+                self.touch()
+                QTimer.singleShot(0,lambda: self._build_form(node) if self._primary() is node else None)
+            shade.toggled.connect(use_link)
             self._arm(shade, node.module, "I", "hillshade")
-            self._arm(frame, node.module, "B", "show_frame")
-            self.common_layout.addWidget(shade)
-            self.common_layout.addWidget(frame)
-        if node.module == "grdgradient":
-            self.common_layout.addWidget(self._section_row("光照方位", "pot"))
-            az = QSpinBox()
-            az.setRange(0, 360)
-            az.setSuffix("°")
-            try:
-                az.setValue(int(float(node.fields.get("azimuth") or 315)))
-            except ValueError:
-                az.setValue(315)
-            az.valueChanged.connect(lambda v, n=node: self._set(n, "azimuth", str(int(v))))
-            self._arm(az, node.module, "A", "azimuth")
-            self.common_layout.addWidget(az)
-        if node.module == "coast":
-            self.common_layout.addWidget(self._section_row("岸线", "coast"))
-            pen = QLineEdit(str(node.fields.get("pen_w") or "0.5"))
-            pen.setPlaceholderText("线宽，单位 pt")
-            pen.editingFinished.connect(lambda n=node, e=pen: self._set(n, "pen_w", e.text().strip()))
-            self._arm(pen, node.module, "W", "pen_w")
-            self.common_layout.addWidget(pen)
-        if node.module == "colorbar":
-            self.common_layout.addWidget(self._section_row("色标条位置", "cpt"))
-            combo = QComboBox()
-            combo.addItem("底部 · 水平", "bottom")
-            combo.addItem("右侧 · 垂直", "right")
-            combo.setCurrentIndex(0 if node.fields.get("bar_pos") != "right" else 1)
-            combo.currentIndexChanged.connect(lambda _i, n=node, c=combo: self._set(n, "bar_pos", c.currentData()))
-            self._arm(combo, node.module, "D", "bar_pos")
-            self.common_layout.addWidget(combo)
-        if node.module == "makecpt":
-            edit = QLineEdit(node.fields.get("cpt_range") or "")
-            edit.setPlaceholderText("z 范围，例如 -8000/2000 或 -8000/2000/500")
-            edit.editingFinished.connect(lambda n=node, e=edit: self._set(n, "cpt_range", e.text().strip()))
-            self._arm(edit, node.module, "T", "cpt_range")
-            lab = QLabel("数值范围 -T")
-            lab.setObjectName("fieldLabel")
-            self._arm(lab, node.module, "T", "cpt_range")
-            self.common_layout.addWidget(lab)
-            self.common_layout.addWidget(edit)
+            if any(e.dst==node.id and e.dst_port=="intensity" for e in self.edges):
+                self.common_layout.addWidget(shade)
+            self._shade = shade
+        try:
+            self._panel_values = gmt_modules_ext._assemble_friendly(node.module,node.fields)
+        except ValueError:
+            self._panel_values = dict(node.fields)
         consumed = gmt_semantics.consumed_flags(node.module)
         main, extra = [], []
         for row in rows:
@@ -2692,13 +2761,16 @@ class MainWindow(QMainWindow):
                 extra.append(row)
             else:
                 main.append(row)
+        if node.module in ("meca","coupe"):
+            order = "ASDTWLEGFIHNQBUXYcpt" if node.module=="coupe" else "SDTWLGEAFIHNBUXYcpt"
+            main.sort(key=lambda row: order.find(row["flag"]) if row["flag"] in order else 99)
         if main:
-            self.common_layout.addWidget(self._section_row("本模块参数", gmt_icons.module_kind(node.module)))
+            self.common_layout.addWidget(self._section_row("绘图与数据参数", gmt_icons.module_kind(node.module)))
             for row in main:
                 self._semantic_row(node, row, self.common_layout)
         if extra:
             self.adv_layout.addWidget(self._section_row("公共选项", "table"))
-            note = QLabel("留空就不会写入命令。字母相同不代表含义相同，请看每一项自己的说明。")
+            note = QLabel("右键查看填法、单位及使用限制。")
             note.setWordWrap(True)
             note.setObjectName("hint")
             self.adv_layout.addWidget(note)
@@ -2849,38 +2921,190 @@ class MainWindow(QMainWindow):
         self.touch()
         QTimer.singleShot(0, lambda n=node: self._build_form(n) if self._primary() is n else None)
 
+    def _match_event_depths(self, node, source, label):
+        try:
+            low,high = gmt_modules_ext.depth_range(node.fields)
+        except (ValueError,OSError) as exc:
+            label.setText(str(exc))
+            return
+        self._push_undo()
+        value = f"{low:.12g}/{high:.12g}/9+n"
+        source.fields.pop("cpt_range",None)
+        source.fields.update(opt_T=value,opt_T_on="1")
+        label.setText(f"已将上游色带设为 {low:g} 至 {high:g}，共 8 档。更改目录或深度筛选后请重新匹配。")
+        if source.id in self.node_items:
+            self.node_items[source.id].refresh()
+        self._refresh_cmd(node)
+        self.touch()
+
     def _cpt_card(self, node: FlowNode):
         self.common_layout.addWidget(self._section_row("色标", "cpt"))
         card, lay = self._card()
         field = CptField(self, node)
-        self._arm(field, node.module, "C", "cpt_name")
+        if node.module in ("meca", "coupe"):
+            info = QLabel("按第 3 列深度着色，色带范围与深度单位应一致。")
+            info.setWordWrap(True)
+            self._arm(info, node.module, "C")
+            lay.addWidget(info)
+            if node.module == "meca":
+                info.setText("按第 3 列深度着色。GMT 会按有效深度范围重采样，请同步色标上下界。")
+                src = next((self._node(e.src) for e in self.edges if e.dst == node.id and e.dst_port=="cpt"),None)
+                if src and src.module=="makecpt":
+                    match = QPushButton("按事件深度更新上游色带 · 8 档")
+                    match.setObjectName("pick")
+                    match.clicked.connect(lambda: self._match_event_depths(node,src,info))
+                    self._arm(match,node.module,"C")
+                    lay.addWidget(match)
+        self._arm(field, node.module, "C", None if node.module in ("meca","coupe") else "cpt_name")
         lay.addWidget(field)
         self.common_layout.addWidget(card)
 
+    def _filter_params(self, text):
+        """按区分大小写的 GMT 标志或中文定位，包括组合控件。"""
+        query = text.strip()
+        if not query:
+            self.param_search.setStyleSheet("")
+            return
+        found = []
+        for tab, sheet in enumerate((self.common, self.advanced)):
+            for child in sheet.findChildren(QWidget):
+                flag = child.property("help_flag") or ""
+                if query.startswith("-"):
+                    match = query == "-" + flag
+                else:
+                    match = query in (child.property("terms") or "")
+                    if isinstance(child, QLabel):
+                        match |= query in child.text()
+                if match:
+                    found.append((tab,child))
+        self.param_search.setStyleSheet("" if found else "color: #aa341e")
+        if found:
+            index, target = found[0]
+            self.param_tabs.setCurrentIndex(index)
+            sc = self.param_tabs.widget(index)
+            sc.verticalScrollBar().setValue(target.mapTo(sc.widget(), QPoint(0,0)).y()-6)
+
     def _semantic_row(self, node: FlowNode, row: dict, layout):
         flag = row["flag"]
-        title = QLabel(f"-{flag}  {row['zh']}")
+        info = gmt_semantics.param_help(node.module,flag) or {}
+        card = QFrame()
+        card.setObjectName("option")
+        card.setProperty("terms", info.get("title","")+row["zh"])
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(11,9,11,10)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        badge = QLabel("-"+flag)
+        badge.setObjectName("flag")
+        top.addWidget(badge)
+        title = QLabel(info.get("title") or row["zh"].split("。")[0])
+        title.setTextFormat(Qt.PlainText)
+        title.setObjectName("optionTitle")
         title.setWordWrap(True)
-        title.setObjectName("fieldLabel")
-        self._arm(title, node.module, flag)
-        layout.addWidget(title)
-        if row["role"] == "switch" or row["type"] == "checkbox":
-            box = QCheckBox("写入这个开关")
-            box.setChecked(str(node.fields.get(f"opt_{flag}_on", "")).lower() in ("1", "true", "on", "yes"))
-            box.toggled.connect(lambda on, n=node, fl=flag: self._set_opt(n, fl, "1" if on else "0", n.fields.get(f"opt_{fl}") or ""))
-            self._arm(box, node.module, flag)
-            layout.addWidget(box)
+        top.addWidget(title,1)
+        detail = QPushButton("说明")
+        detail.setObjectName("guide")
+        detail.setToolTip("使用说明与示例 · 右键或 F1")
+        detail.clicked.connect(lambda: self.show_help(node.module,flag))
+        top.addWidget(detail)
+        lay.addLayout(top)
+        summary = info.get("summary") or row["zh"]
+        if summary.rstrip("。") != title.text().rstrip("。"):
+            desc = QLabel(summary)
+            desc.setTextFormat(Qt.PlainText)
+            desc.setWordWrap(True)
+            desc.setObjectName("detail")
+            lay.addWidget(desc)
+        layout.addWidget(card)
+        fields = self._panel_values
+        val = fields.get("opt_"+flag) or ""
+        active = str(fields.get("opt_"+flag+"_on") or ("1" if val else "0")).lower() in ("1","true","yes","on")
+        if (info.get("toggle") or row["role"]=="switch" or row["type"]=="checkbox") and not val:
+            box = QCheckBox("启用 "+title.text() if len(title.text())<14 else "启用 -"+flag)
+            box.setChecked(active)
+            box.toggled.connect(lambda on: self._set_opt(node,flag,"1" if on else "0",""))
+            lay.addWidget(box)
+            self._arm(card,node.module,flag)
             return
-        edit = QLineEdit(node.fields.get(f"opt_{flag}") or "")
-        edit.setPlaceholderText("留空则不写入")
-        edit.editingFinished.connect(lambda n=node, fl=flag, e=edit: self._set_opt(n, fl, "1" if e.text().strip() else "0", e.text().strip()))
-        self._arm(edit, node.module, flag)
-        layout.addWidget(edit)
+        line = QHBoxLayout()
+        edit = QLineEdit(val if active else "")
+        edit.setObjectName("optValue")
+        edit.setAccessibleName(title.text()+" -"+flag)
+        syntax = info.get("syntax","")[len(flag)+1:].strip()
+        hint = info.get("hint") or (syntax if syntax.startswith(("<","[","+")) and len(syntax)<32 else "")
+        edit.setPlaceholderText(hint or ("输入必需参数值" if info.get("required") else "自定义值"))
+        line.addWidget(edit,1)
+        off = QPushButton("清除")
+        off.setObjectName("guide")
+        line.addWidget(off)
+        lay.addLayout(line)
+        buttons = []
+        picks = info.get("picks",[])
+        if picks:
+            bar = QHBoxLayout()
+            bar.setSpacing(5)
+            for label, value in picks:
+                btn = QPushButton(label)
+                btn.setObjectName("pick")
+                btn.setCheckable(True)
+                btn.setToolTip(f"填入 -{flag}{value}")
+                btn.clicked.connect(lambda _, v=value: commit(v,True))
+                bar.addWidget(btn)
+                buttons.append((btn,value))
+            bar.addStretch(1)
+            lay.addLayout(bar)
+        warning = QLabel()
+        warning.setWordWrap(True)
+        warning.setObjectName("invalid")
+        lay.addWidget(warning)
+
+        def render(value, on):
+            off.setVisible(on)
+            edit.setPlaceholderText(("已启用  -"+flag) if on and not value else hint or "自定义值")
+            for button,raw in buttons:
+                button.setChecked(on and raw==value)
+            message = param_guide.problem(info,value) if on else ""
+            warning.setText(message)
+            warning.setVisible(bool(message))
+
+        def commit(value,on):
+            value = value.strip()
+            edit.setText(value)
+            edit.setModified(False)
+            render(value,on)
+            self._set_opt(node,flag,"1" if on else "0",value)
+
+        off.clicked.connect(lambda: commit("",False))
+        edit.textEdited.connect(lambda text: render(text.strip(),bool(text.strip())))
+        edit.editingFinished.connect(lambda: commit(edit.text(),bool(edit.text().strip())) if edit.isModified() else None)
+        render(val,active)
+        self._arm(card,node.module,flag)
 
     def _set_opt(self, node: FlowNode, flag: str, on: str, value: str):
         if self._building:
             return
         self._push_undo()
+        if node.module == "makecpt" and flag == "T":
+            node.fields.pop("cpt_range", None)
+        if flag=="W" and node.module=="coast":
+            node.fields.pop("pen_w",None)
+        if flag=="D" and node.module=="colorbar":
+            node.fields.pop("bar_pos",None)
+        if node.module=="grdgradient" and flag in ("A","N") and node.fields.get("azimuth"):
+            # Transfer both derived options before retiring the legacy shortcut.
+            assembled = gmt_modules_ext._assemble_friendly(node.module,node.fields)
+            for k in ("opt_A","opt_A_on","opt_N","opt_N_on"):
+                if k in assembled:
+                    node.fields[k] = assembled[k]
+            node.fields.pop("azimuth",None)
+        if node.module in ("grdimage","grdview") and flag=="I":
+            node.fields.update(hillshade=on,src_intensity="manual")
+            self._shade.blockSignals(True)
+            self._shade.setChecked(False)
+            self._shade.blockSignals(False)
+        if flag=="B" and node.module in ("grdimage","grdview","colorbar"):
+
+            node.fields["show_frame"] = on
         node.fields[f"opt_{flag}_on"] = on
         node.fields[f"opt_{flag}"] = value
         rebuild = False
@@ -2995,7 +3219,11 @@ class MainWindow(QMainWindow):
         if not mod:
             self.command.setPlainText("目录里没有这个模块。")
             return
-        fields = gmt_modules_ext._assemble_friendly(node.module, node.fields)
+        try:
+            fields = gmt_modules_ext._assemble_friendly(node.module, node.fields)
+        except ValueError as error:
+            self.command.setPlainText(str(error))
+            return
         if fields.get("src_grid") == "link" and not (fields.get("infile_path") or "").strip():
             fields["infile_path"] = "上游网格"
         try:
@@ -3175,7 +3403,7 @@ class MainWindow(QMainWindow):
             except (TypeError, ValueError):
                 self.dpi_value = 160
             for raw in migrated.get("nodes") or []:
-                self.add_node(raw["module"], raw.get("x", 40), raw.get("y", 40), raw.get("fields") or {}, raw.get("id"), raw.get("seq"))
+                self.add_node(ALIASES.get(raw["module"], raw["module"]), raw.get("x", 40), raw.get("y", 40), raw.get("fields") or {}, raw.get("id"), raw.get("seq"))
             for raw in migrated.get("edges") or []:
                 if raw.get("from_port") and raw.get("to_port"):
                     self.add_edge(raw["from"], raw["to"], raw["from_port"], raw["to_port"], raw.get("kind") or "data", raw.get("id"))
@@ -3746,7 +3974,15 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, "GMT 绘图", "这个文件读不了：\n" + str(exc))
             return
-        self._backup_if_ambiguous(Path(path), snap)
+        if Path(path).resolve().parent == (_root() / "examples").resolve():
+            for node in snap.get("nodes", []):
+                fields = node.get("fields", {})
+                for key, value in list(fields.items()):
+                    if (key.endswith("_path") or key == "opt_G") and isinstance(value, str) and value.startswith("sample/"):
+                        fields[key] = str(_root() / value)
+            path = ""
+        else:
+            self._backup_if_ambiguous(Path(path), snap)
         if self.nodes or self._dirty:
             self._add_flow()
         f = self.flows[self._flow_index]
@@ -3837,6 +4073,8 @@ def run(argv=None) -> int:
         pass
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+    if "--selftest" in argv:
+        os.environ["GMT_APP_NO_PERSIST"] = "1"
     app = QApplication(argv)
     app.setStyle("Fusion")
     font = QFont("Microsoft YaHei UI")
@@ -3845,6 +4083,31 @@ def run(argv=None) -> int:
     icon = _icon_file()
     if icon:
         app.setWindowIcon(QIcon(str(icon)))
+    if "--selftest" in argv and "--param-check" in argv:
+        data = gmt_semantics.help_data()
+        if len(data["params"]) != 2608 or len(data["modules"]) != 158:
+            return 3
+        window = MainWindow()
+        try:
+            window.open_file(str(_root() / "examples" / "meca.gmtflow.json"))
+            node = next(n for n in window.nodes if n.module == "meca")
+            window.select_node(node.id, False)
+            for key, title in (("X","水平"), ("Y","垂直"), ("T","节面"), ("t","透明度")):
+                if title not in help_text("meca", key):
+                    return 4
+            next(b for b in window.common.findChildren(QPushButton) if b.text()=="双节面").click()
+            return 0 if "-T0" in window.command.toPlainText().split() else 5
+        finally:
+            window._allow_persist = False
+            window.close()
+    if "--selftest" in argv and "--census" in argv:
+        import contextlib
+        if not getattr(sys, "frozen", False):
+            sys.path.insert(0, str(server.ROOT / "packaging"))
+        import census316
+        with (server.OUTPUT / "census.log").open("w", encoding="utf-8") as log:
+            with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+                return census316.main(["--prepare"])
     win = MainWindow()
     win.show()
     if "--selftest" in argv:
@@ -3888,8 +4151,14 @@ def run(argv=None) -> int:
             rec = win.viewer._current() or {}
             png = Path((rec.get("paths") or {}).get("png") or "")
             pdf = Path((rec.get("paths") or {}).get("pdf") or "")
-            png_ok = png.is_file() and png.stat().st_size >= 1000
-            pdf_ok = pdf.is_file() and pdf.read_bytes().startswith(b"%PDF-")
+            from pypdf import PdfReader
+            image = QImage(str(png))
+            png_ok = not image.isNull() and image.width() > 100 and image.height() > 100
+            pdf_ok = False
+            if pdf.is_file():
+                pages = PdfReader(str(pdf)).pages
+                pdf_ok = bool(pages) and all((stream := page.get_contents()) is not None and stream.get_data().strip()
+                                             for page in pages)
             return selftest_exit("run", viewer_visible=True, png_ok=png_ok, pdf_ok=pdf_ok)
         return 0
     return app.exec_()
@@ -3908,7 +4177,7 @@ if __name__ == "__main__":
             log.write_text(err, encoding="utf-8")
         except Exception:
             pass
-        if sys.platform == "win32":
+        if sys.platform == "win32" and "--selftest" not in sys.argv:
             import ctypes
             ctypes.windll.user32.MessageBoxW(0, err[-1500:], "GMT 绘图无法启动", 0x10)
         raise

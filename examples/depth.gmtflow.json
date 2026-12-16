@@ -1,0 +1,79 @@
+{
+  "version": 2,
+  "name": "按深度着色的震源机制",
+  "dpi": 150,
+  "nodes": [
+    {
+      "id": "depth",
+      "module": "makecpt",
+      "x": 40,
+      "y": 55,
+      "fields": {
+        "cpt_name": "turbo",
+        "opt_T": "12/35/9+n",
+        "opt_T_on": "1"
+      }
+    },
+    {
+      "module": "meca",
+      "id": "eq",
+      "x": 300,
+      "y": 140,
+      "fields": {
+        "table_path": "sample/mechanisms_aki.txt",
+        "src_table": "file",
+        "opt_S": "a0.85c+m",
+        "opt_S_on": "1",
+        "opt_B": "af",
+        "opt_B_on": "1",
+        "opt_W": "0.5p,black",
+        "opt_W_on": "1",
+        "opt_L": "0.5p,black",
+        "opt_L_on": "1",
+        "opt_R": "112.5/115.5/29/31",
+        "opt_R_on": "1",
+        "opt_J": "M12c",
+        "opt_J_on": "1",
+        "src_cpt": "link"
+      }
+    },
+    {
+      "id": "bar",
+      "module": "colorbar",
+      "x": 555,
+      "y": 55,
+      "fields": {
+        "src_cpt": "link",
+        "bar_pos": "bottom",
+        "opt_B": "a5f1+lDepth (km)",
+        "opt_B_on": "1"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "depth_eq",
+      "from": "depth",
+      "to": "eq",
+      "from_port": "cpt",
+      "to_port": "cpt",
+      "kind": "data"
+    },
+    {
+      "id": "depth_bar",
+      "from": "depth",
+      "to": "bar",
+      "from_port": "cpt",
+      "to_port": "cpt",
+      "kind": "data"
+    },
+    {
+      "id": "eq_bar",
+      "from": "eq",
+      "to": "bar",
+      "from_port": "layer",
+      "to_port": "layer",
+      "kind": "layer"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 # ASCII Carter correction table (see mgd77togmt.c for format)
 # Based on the tree files carter_*.b in GMT prior to 3.2.
 # 
+# Carter correction table length follows.
 5812
 0
 100

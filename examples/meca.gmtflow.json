@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "name": "震源机制meca",
+  "dpi": 150,
+  "nodes": [
+    {
+      "module": "meca",
+      "id": "eq",
+      "x": 160,
+      "y": 140,
+      "fields": {
+        "table_path": "sample/mechanisms_aki.txt",
+        "src_table": "file",
+        "opt_S": "a0.85c+m",
+        "opt_S_on": "1",
+        "opt_B": "af",
+        "opt_B_on": "1",
+        "opt_W": "0.5p,black",
+        "opt_W_on": "1",
+        "opt_G": "24/61/94",
+        "opt_G_on": "1",
+        "opt_L": "0.5p,black",
+        "opt_L_on": "1",
+        "opt_R": "112.5/115.5/29/31",
+        "opt_R_on": "1",
+        "opt_J": "M12c",
+        "opt_J_on": "1"
+      }
+    }
+  ],
+  "edges": []
+}

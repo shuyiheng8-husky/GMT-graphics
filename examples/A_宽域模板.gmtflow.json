@@ -1,0 +1,64 @@
+{
+  "version": 2,
+  "name": "A_宽域模板",
+  "dpi": 120,
+  "nodes": [
+    {
+      "id": "img",
+      "module": "grdimage",
+      "x": 0,
+      "y": 0,
+      "fields": {
+        "opt_J_on": "1",
+        "opt_J": "M15c",
+        "opt_B_on": "1",
+        "opt_B": "af",
+        "opt_C_on": "1",
+        "opt_C": "geo",
+        "infile_path": "sample/wpac_120_160_10m.grd"
+      }
+    },
+    {
+      "id": "coast",
+      "module": "coast",
+      "x": 240,
+      "y": 0,
+      "fields": {
+        "opt_W_on": "1",
+        "opt_W": "0.4p",
+        "opt_D_on": "1",
+        "opt_D": "l"
+      }
+    },
+    {
+      "id": "bar",
+      "module": "colorbar",
+      "x": 480,
+      "y": 0,
+      "fields": {
+        "opt_D_on": "1",
+        "opt_D": "JBC",
+        "opt_B_on": "1",
+        "opt_B": "af"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "img_coast_layer",
+      "from": "img",
+      "to": "coast",
+      "from_port": "layer",
+      "to_port": "layer",
+      "kind": "layer"
+    },
+    {
+      "id": "coast_bar_layer",
+      "from": "coast",
+      "to": "bar",
+      "from_port": "layer",
+      "to_port": "layer",
+      "kind": "layer"
+    }
+  ]
+}

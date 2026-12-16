@@ -22,13 +22,16 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if getattr(sys, "frozen", False):
+    ROOT = Path(sys.executable).resolve().parent
+else:
+    ROOT = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(ROOT))
 
 import gmt_modules_ext as ext  # noqa: E402
 import server  # noqa: E402
 
-WORK = ROOT / "work" / "census316"
+WORK = ROOT / "work" / ("census316" if os.name == "nt" else "census316-linux")
 D = WORK / "data"
 CAT = server.MODULE_CATALOG
 MODS = {m["name"]: m for m in CAT["modules"]}
@@ -49,15 +52,32 @@ END_LIMIT = 90
 
 
 def _call(full: list[str], cwd: Path, env: dict, stdin: bytes | None, timeout: int) -> tuple[int, str, str]:
-    proc = subprocess.Popen(full, cwd=str(cwd), env=env, stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        out, err = proc.communicate(stdin, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        ext.kill_tree(proc)
-        out, err = proc.communicate()
-        return -9, out.decode("utf-8", "replace"), err.decode("utf-8", "replace") + f"\n[超时 {timeout}s，已结束进程树]"
-    return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+    import tempfile
+    # 缺陷模块可能持续输出错误。用临时文件限制内存，截断必须记为失败。
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        proc = subprocess.Popen(full, cwd=str(cwd), env=env,
+                                stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
+                                stdout=stdout, stderr=stderr)
+        limit = 8 * 1024 * 1024
+        deadline = time.monotonic()+timeout
+        while True:
+            try:
+                proc.communicate(stdin, timeout=0.05)
+                break
+            except subprocess.TimeoutExpired:
+                stdin = None
+                if max(os.fstat(f.fileno()).st_size for f in (stdout,stderr)) > limit:
+                    ext.kill_tree(proc)
+                    return -9, "", "输出超过 8 MiB，已中止，不能可靠核对"
+                if time.monotonic() >= deadline:
+                    ext.kill_tree(proc)
+                    return -9, "", f"超时 {timeout}s"
+        stdout.seek(0)
+        stderr.seek(0)
+        out, err = stdout.read(limit+1), stderr.read(limit+1)
+        if max(len(out),len(err)) > limit:
+            return -9, "", "输出超过 8 MiB，不能可靠核对"
+        return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
 def argv_to_fields(mod: dict, argv: list[str]) -> dict:
@@ -142,7 +162,11 @@ def png_has_content(path: Path) -> tuple[bool, str]:
     try:
         from PyQt5.QtGui import QImage
     except ImportError:
-        return True, f"{path.stat().st_size} 字节"
+        return False, "缺少 PyQt5，无法验证图像"
+    with path.open("rb") as fh:
+        header = fh.read(24)
+    if len(header) != 24 or struct.unpack(">I", header[16:20])[0] * struct.unpack(">I", header[20:24])[0] > 40000000:
+        return False, "PNG 无效或过大，未解码"
     img = QImage(str(path))
     if img.isNull():
         return False, "PNG 读不出"
@@ -460,10 +484,10 @@ def prepare() -> None:
     make_img(D / "test.img", 2700, 2160)
     _w("sph_coef.txt", "0 0 1 0\n1 0 0.5 0\n")
     _w("sph_bad.txt", "0 1 1 0\n")
-    _w("batch_main.sh", "gmt math -T0/10/1 T ${BATCH_COL0} MUL = ${BATCH_NAME}.txt\n")
-    _w("batch_bad.sh", "if [ ${BATCH_COL0} -eq 2 ]; then gmt nosuchmodule; fi\ngmt math -T0/1/1 T = ${BATCH_NAME}.txt\n")
+    _w("batch_main.sh", "#!/usr/bin/env bash\ngmt begin\ngmt math -T0/10/1 T ${BATCH_COL0} MUL = ${BATCH_NAME}.txt\ngmt end\n")
+    _w("batch_bad.sh", "#!/usr/bin/env bash\ngmt begin\nif [ ${BATCH_COL0} -eq 2 ]; then gmt nosuchmodule; else gmt math -T0/1/1 T = ${BATCH_NAME}.txt; fi\ngmt end\n")
     _w("batch_list.txt", "1\n2\n3\n")
-    _w("movie_main.sh", "gmt basemap -R0/10/0/10 -JX5c -B+t\"frame ${MOVIE_FRAME}\"\ngmt plot -Sc0.5c -Gred <<< \"${MOVIE_COL0} 5\"\n")
+    _w("movie_main.sh", "#!/usr/bin/env bash\ngmt begin\ngmt basemap -R0/10/0/10 -JX5c -X0.5c -Y0.5c -Baf\necho ${MOVIE_COL0} 5 | gmt plot -Sc0.8c -Gred\ngmt end\n")
     _w("movie_frames.txt", "2\n5\n8\n")
     _w("fz_lines.txt", "> FZ1\n150 15\n152 15\n154 15\n")
     _w("fz_blend.txt", "")
@@ -489,7 +513,7 @@ def prepare() -> None:
     _w("prism.txt", "0 0 -1000 -500 1000 1000 500\n")
     _w("prism_bad.txt", "0 0 -500 -1000 1000 1000 500\n")
     # fzanalyzer 在捆绑 GMT 中时常崩溃，fzblender 改用一次完整运行留下的分析结果
-    for fx in (Path(__file__).parent / "census_fixtures").glob("*.txt"):
+    for fx in (ROOT / "packaging" / "census_fixtures").glob("*.txt"):
         shutil.copy2(fx, D / fx.name)
     for nm, lat_or_lon, z, vertical in (("sa.xyz", 15, 5, False), ("sb.xyz", 155, -3, True),
                                         ("sc.xyz", 18, 1, False), ("sd.xyz", -40, 2, False)):
@@ -675,6 +699,8 @@ def _grid_text(cdir: Path, p: Path) -> str:
 
 def _same_png(a: Path, b: Path) -> bool:
     from PyQt5.QtGui import QImage
+    if any("未解码" in png_has_content(p)[1] for p in (a, b)):
+        return False
     ia, ib = QImage(str(a)), QImage(str(b))
     return not ia.isNull() and ia == ib
 
@@ -692,7 +718,7 @@ def execute(case: dict) -> dict:
     t0 = time.time()
     log: list[str] = []
     if sess_mode == "wrap":
-        code, _, err = raw(["begin", cid, "png"], cdir, session, env_extra=env)
+        code, _, err = raw(["begin", cid, "png"] + (["E30"] if case["k"] == "B" and case["m"] in {"contour", "mask", "sac", "subplot", "ternary"} else []), cdir, session, env_extra=env)
         log.append(f"gmt begin {cid} png  → exit {code}")
     log += _run_pre(case.get("pre"), cdir, session, env)
     before = set(p for p in cdir.rglob("*") if p.is_file())
@@ -700,7 +726,10 @@ def execute(case: dict) -> dict:
                   timeout=case.get("timeout", 300), fields_extra=case.get("fx"))
     log.append(("软件拒绝运行：" + res["err"]) if res.get("app_reject") else
                f"gmt {' '.join(res['argv'])}  → exit {res['code']}")
-    log += _run_pre(case.get("post"), cdir, session, env)
+    if m == "subplot" and res.get("app_reject"):
+        ext.abandon_session(GMT, cdir, {**server.gmt_env(session), **env})
+    else:
+        log += _run_pre(case.get("post"), cdir, session, env)
     png_ok, png_note = None, ""
     if sess_mode == "wrap" and res["code"] != 0:
         ext.abandon_session(GMT, cdir, {**server.gmt_env(session), **env})
@@ -746,9 +775,19 @@ def execute(case: dict) -> dict:
     if png_note:
         detail = "；".join(x for x in (detail, f"PNG {png_note}") if x)
     status = "通过" if ok else "失败"
-    if case.get("blocked"):
+    if png_note and "未解码" in png_note:
+        status = "受阻"
+    if m == "mlconverter" and "No module named" in res["err"]:
+        status, detail = "受阻", res["err"][:300]
+    elif res.get("kind") == "crash" or res["code"] == -9:
+        status = "失败"
+        detail = "异常终止或超时，不能算有效边界处理。" + res["err"][:300]
+    elif case.get("blocked"):
         status = "受阻"
         detail = case["blocked"] + ("；实测：" + detail if detail else "")
+    if status == "通过" and any(word in detail + native for word in ("未解码", "无提示", "像素不同", "格点不同")):
+        status = "受阻"
+        detail = "证据不足或与基准不符。" + detail
     evidence = [str(p.relative_to(ROOT)) for p in sorted(cdir.glob("*")) if p.is_file()][:12]
     (cdir / "log.txt").write_text("\n".join(log) + "\n\n[stdout]\n" + res["out"][:20000] + "\n[stderr]\n" + res["err"][:20000],
                                   encoding="utf-8")
@@ -775,7 +814,7 @@ def _native(case: dict, cdir: Path, res: dict, sess_mode, env: dict) -> str:
     m = case["m"]
     session = f"n{case['id']}" if sess_mode else None
     if sess_mode == "wrap":
-        raw(["begin", case["id"], "png"], ndir, session, env_extra=env)
+        raw(["begin", case["id"], "png"] + (["E30"] if case["k"] == "B" and case["m"] in {"contour", "mask", "sac", "subplot", "ternary"} else []), ndir, session, env_extra=env)
     _run_pre(case.get("pre"), ndir, session, env)
     before = set(p for p in ndir.rglob("*") if p.is_file())
     argv = [m] + [str(a) for a in case.get("native_argv", case.get("a", []))]
@@ -783,8 +822,11 @@ def _native(case: dict, cdir: Path, res: dict, sess_mode, env: dict) -> str:
                          timeout=case.get("timeout", 300))
     raw_code = code
     code = ext.judge_result(m, code, err)[0]
-    _run_pre(case.get("post"), ndir, session, env)
-    if sess_mode == "wrap" and code != 0:
+    if m == "subplot" and res.get("app_reject"):
+        ext.abandon_session(GMT, ndir, {**server.gmt_env(session), **env})
+    else:
+        _run_pre(case.get("post"), ndir, session, env)
+    if sess_mode == "wrap" and (code != 0 or res.get("app_reject")):
         ext.abandon_session(GMT, ndir, {**server.gmt_env(session), **env})
     elif sess_mode == "wrap":
         raw(["end"], ndir, session, env_extra=env)
@@ -837,12 +879,16 @@ def write_outputs(results: list[dict], version: str) -> dict:
     for r in results:
         row = dict(base.get((r["module"], r["kind"]), {}))
         row.setdefault("模块", r["module"])
+        row.setdefault("分类", MODS[r["module"]].get("category_label",""))
+        row.setdefault("用途", MODS[r["module"]].get("title",""))
+        row.setdefault("名称", r["module"])
+        row.setdefault("测试设计（待精化）", r["expect"])
         row.setdefault("用例类型", r["kind"])
         row["编号"] = row.get("编号") or r["id"]
         row["验收状态"] = r["status"]
         row["EXE版本及哈希"] = version
         row["输入及工程"] = json.dumps(r["fields"], ensure_ascii=False)
-        row["界面操作"] = "模块参数表单：" + "，".join(
+        row["界面操作"] = "无界面，传入字段：" + "，".join(
             f"{k}={v}" for k, v in r["fields"].items() if not k.endswith("_on"))[:400]
         row["预期及容差"] = r["expect"]
         row["原生对照"] = r["native"]
@@ -880,7 +926,9 @@ def write_outputs(results: list[dict], version: str) -> dict:
 
 def main(argv: list[str]) -> int:
     import census_cases
-    if not D.exists() or "--prepare" in argv:
+    if not GMT or _gmt_version() != "6.7.0":
+        raise RuntimeError("需要 GMT 6.7.0")
+    if not (D / "prism.txt").exists() or "--prepare" in argv:
         prepare()
     only = [a for a in argv if not a.startswith("--")]
     cases = census_cases.all_cases()
@@ -907,20 +955,21 @@ def main(argv: list[str]) -> int:
     ordered = [results[c["id"]] for c in census_cases.all_cases() if c["id"] in results]
     summary = write_outputs(ordered, version)
     print(json.dumps(summary, ensure_ascii=False))
-    return 0
+    return int(any(r["status"] != "通过" for r in ordered))
 
 
 def _exe_version() -> str:
-    exe = ROOT / "GMT绘图工具.exe"
+
     ver = "4.7"
     try:
         import desktop_app  # noqa: F401
         ver = getattr(desktop_app, "APP_VERSION", ver)
     except Exception:  # noqa: BLE001
         pass
+    if getattr(sys, "frozen", False):
+        return f"EXE {ver}，GMT {_gmt_version()}，SHA256 {hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest()}，命令构建器测试"
     tag = f"源码 {ver}，GMT {_gmt_version()}"
-    if exe.exists():
-        tag += f"，EXE SHA256 {hashlib.sha256(exe.read_bytes()).hexdigest()[:16]}"
+    tag += f"，{sys.platform} 命令构建器测试，未启动 EXE"
     return tag
 
 

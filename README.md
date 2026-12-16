@@ -1,41 +1,19 @@
-# GMT-graphics
+# GMT Graphics · 节点式绘图工作台
 
-一个GMT零代码的绘图工具
+在画布中添加模块，连接数据或图层，选中节点配置参数。建议先打开 `examples/depth.gmtflow.json`。这是一个由 makecpt、meca 和 colorbar 组成的模拟地震目录示例。
 
-## Windows 安装版（推荐）
+## 启动
 
-在 [GitHub Releases](https://github.com/shuyiheng8-husky/GMT-graphics/releases/latest) 下载：
+- Windows x64 便携包解压到可写目录，双击 `GMT-Graphics.exe`。保留 runtime、gmt 和 JSON 数据文件。旧版 1.0.0 安装包不包含本次界面。
+- 从源码运行时使用 Python 3.11 及以上版本，在根目录执行 `python -m pip install PyQt5 Pillow pypdf`，再执行 `python desktop_app.py`。Windows 优先加载 gmt/bin/gmt.exe，其他系统请提供本机 GMT 6.7.0 和 Ghostscript。
+- Windows 安装器从当前源码构建，见 [构建说明](packaging/installer/README.md)。历史发布物不参与编译。安装版卸载会移除安装目录内的工作数据，工程和图件应另存。
+- 便携包使用独立 GUI 启动器及随包 Python。启动器从项目根目录执行 `zig cc -target x86_64-windows-gnu -O2 -municode -Wl,--subsystem,windows packaging/launcher.c packaging/launcher.rc -o GMT-Graphics.exe` 生成。安装器使用 PyInstaller。
+- 便携程序是用于验证的版本，尚未完成 Windows 验收。手册由 `python packaging/manual47.py --print` 生成，依赖 Pandoc 与 ReportLab。
 
-- `GMT-Graphics-Setup-1.0.0.exe`：完整的离线安装程序（约 233 MB），内含本软件、Python 运行环境、GMT 6.7.0 和示例数据。双击后按向导安装，不需要另装 Python、GMT 或联网下载。
-- `GMT-Graphics-Uninstaller-1.0.0.exe`：单独提供的自动卸载程序。双击后会找到本机安装并移除程序文件、快捷方式、Windows 登记及安装目录里的运行输出。
+## 参数与图件
 
-安装程序默认装到当前用户的 `%LOCALAPPDATA%\Programs\GMT Graphics`，不需要管理员权限；可选是否创建桌面快捷方式，并在开始菜单和 Windows「已安装的应用」中登记。**卸载会删除安装目录里的 `output`、`work`、`uploads`、`cpt_user` 等运行数据，请先另存要保留的图件和工程。** 卸载不会删除公共临时目录 `C:\Users\Public\gmt_stage`。
-
-系统要求：Windows 10 版本 1809 或更高版本 / Windows 11，x64 兼容处理器，约 480 MB 磁盘空间。安装包与卸载器目前未做商业代码签名，Windows 首次运行时可能显示「未知发布者」提示。
-
-安装版由 [packaging/installer](packaging/installer) 下的 Inno Setup 脚本构建：`powershell -ExecutionPolicy Bypass -File packaging\installer\build.ps1 -Version 1.0.0`。
-
-# GMT 绘图工具
-
-## 打开
-双击 `GMT绘图工具.exe`，或运行 `start_gui.bat` / `python desktop_app.py`。
-这是桌面窗口，不打开浏览器。关掉窗口即退出。
-工具栏有「代码预览」和「全图预览」。色标列表画的是 CPT 文件里的颜色。参数按每个模块自己的说明来，不要把同一个字母理解成同一种东西。
-拷走时连同 `gmt`、`sample`、`module_catalog.json` 一起带走。双击 `GMT绘图工具.exe` 即可绘图，不需要另装 Python。网格路径里可以有中文：程序会把文件复制到 `C:\Users\Public\gmt_stage` 再交给 GMT，并写下 `path_map.txt` 对照原来的文件。发布目录名仍用 `release\gmt_app`。
-
-导出的脚本是 Bash。在这台机器上用 `D:\Git\bin\bash.exe`。运行前把 `gmt\bin` 加进 PATH，并把 `GMT_SHAREDIR` 指到 `gmt\share`。图形界面本身不依赖 Bash。
-
-调试网页（不是正式界面）：`python server.py --http`
-
-## 目录
-- GMT绘图工具.exe — 界面程序（已打包 Python/Pillow，无需另装 Python）
-- gmt\ — 捆绑的 GMT 6.7.0（bin/share/…）。程序优先用这里的 gmt.exe
-- static\ sample\ output\ uploads\ work\
-- GMT功能覆盖清单.md — 模块覆盖表
-
-## 依赖
-- 不需要单独安装 Python
-- 不需要单独安装 GMT（已捆绑）；若捆绑目录缺失则回退系统 GMT
-- 中文标题需要系统字体（微软雅黑等）
-
-详细功能见 GMT功能覆盖清单.md
+- 在参数栏输入“节面”或区分大小写的 `-T`、`-t`。右击参数名称、选项标记、值框和预设按钮都能看说明。点击预设可填入起始值，手改后按回车确认。“清除”会停用该项。
+- `meca.gmtflow.json` 使用模拟的七列震源目录。`coupe.gmtflow.json` 展示剖面。注意两者的 `-A` 和 `-D` 含义不同。机制解的两个节面不能直接确定真实断层面。
+- `meca` 根据有效事件深度重新拉伸色带。修改目录或深度区间后，请先点击“按事件深度更新上游色带”，并检查图例。带列变换的输入需要手动核定。
+- 桌面程序支持命令、脚本预览和图窗导出。保留原来的矢量 PDF。示例数据和预设仅用于学习或试绘。
+- 运行 `python desktop_app.py --selftest --param-check` 可验证帮助库和界面参数绑定。完整回归见 tests，316 条命令用例由 packaging/census316.py 执行。已知限制及复测结果见 [验证记录](validation.md)。
