@@ -78,7 +78,7 @@ if (-not $SkipInstaller) {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $payload 'GMT绘图工具.exe'))) {
         throw '当前源码编译失败，已停止构建安装包。'
     }
-    foreach ($asset in @('gmt','static','sample','examples','module_catalog.json','gmt_help_zh.json')) {
+    foreach ($asset in @('compat67.py','chron67.py','gmt','static','sample','examples','module_catalog.json','gmt_help_zh.json')) {
         Copy-Item -LiteralPath (Join-Path $root $asset) -Destination $payload -Recurse
     }
     if (Test-Path -LiteralPath (Join-Path $root 'docs')) {

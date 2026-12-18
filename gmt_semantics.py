@@ -104,13 +104,16 @@ def help_data() -> dict:
                     _HELP["params"][key].update(patch)
             from param_guide import enrich
             enrich(_HELP["params"])
+            _HELP["positionals"]["mlconverter:table"].update(zh="GMT/OGR 点文件，每个坐标前给出一条磁性时属性。",fill="从 sample 目录打开 chrons.gmt，# @D 行依次填磁性时、端点、板块、文献、编号、来源。",example="# @DC1n|o|PAC|example|1|synthetic，下一行写 150 20。",required=True,unset="必须指定点文件。",errors="经纬度表本身不含磁性时属性，不能用于换算。")
+            _HELP["modules"]["mlconverter"].update(brief="按 GMT 6.7 的磁极性年代表换算年龄（Ma）。使用内置兼容计算，未知年龄记为 NaN。")
         except (OSError, ValueError) as exc:
             raise RuntimeError("中文帮助库缺失或损坏，请重新解压完整程序包。") from exc
     return _HELP
 
 
 def param_help(name: str, flag: str) -> dict | None:
-    return help_data()["params"].get(f"{name}:{flag}")
+    from param_guide import MAGNETIC
+    return MAGNETIC.get(f"{name}:{flag}") or help_data()["params"].get(f"{name}:{flag}")
 
 
 def positional_help(name: str, pid: str) -> dict | None:
@@ -129,6 +132,8 @@ def _mods() -> dict[str, dict]:
     global _CACHE
     if _CACHE is None:
         cat = json.loads(_catalog_path().read_text(encoding="utf-8"))
+        from param_guide import attach_magnetic
+        attach_magnetic(cat)
         _CACHE = {m["name"]: m for m in cat.get("modules") or []}
     return _CACHE
 

@@ -1773,7 +1773,7 @@ def specs() -> dict:
     solve_tracks = ("sa.xyz", "sb.xyz", "sc.xyz", "sd.xyz")
     solve_pre = [x2init(tracks=solve_tracks), ["x2sys_init", "TST", "-Dgeoz", "-Exyz", "-F", "-G", "-R90/170/-50/30", "-I1"], x2_paths,
                  ("out", ["x2sys_cross", "sa.xyz", "sb.xyz", "sc.xyz", "-TTST", "-Qe"], "sx.txt"),
-                 ("out", ["x2sys_list", "sx.txt", "-TTST", "-Cz", "-FNc"], "sx_list.txt")]
+                 ("out", ["x2sys_list", "sx.txt", "-TTST", "-Cz", "-Fcn"], "sx_list.txt")]
     S["x2sys_solve"] = (
         dict(a=["sx_list.txt", "-TTST", "-Cz", "-Ec"], pre=solve_pre, e="已知偏差 A=+5、B=−3、C=+1：解出常数改正，改正后残差为 0",
              chk=lambda c: _solve(c)),
@@ -1857,7 +1857,7 @@ def _mgd_conv(c):
     nc = c.dir / "01010001.nc"
     if not nc.exists():
         return False, "没有 01010001.nc"
-    code, out, err = c.raw(["mgd77list", str(nc), "-Flon,lat"])
+    code, out, err = c.raw(["mgd77list", nc.name, "-Flon,lat","-Iamt"])
     import census316
     rows = census316.rows_of(out)
     return ok_if(len(rows) == 12 and rows[0][:2] == [150, 15], f"netCDF 读回 {len(rows)} 条，首点 {rows[0][:2] if rows else None}", out[:100] + err[:100])
@@ -1865,7 +1865,7 @@ def _mgd_conv(c):
 
 def _mgd_manage(c):
     # -Iamt：忽略 A77/MGD77T/纯表，只读 mgd77convert 生成的 netCDF 副本（新列写在这里）
-    code, out, err = c.raw(["mgd77list", "01010001", "-Ftst", "-Iamt"])
+    code, out, err = c.raw(["mgd77list", "01010001.nc", "-Ftst", "-Iamt"])
     import census316
     vals = [r[0] for r in census316.rows_of(out)]
     orig = (D / "01010001.mgd77").read_bytes()

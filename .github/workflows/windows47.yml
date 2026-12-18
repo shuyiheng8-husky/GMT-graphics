@@ -22,6 +22,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: Windows-checks
+          path: |
+            Build47/windows.json
+            Build47/output/*.log
+            Build47/output/ui_*.png
+            Build47/parameter-check/*.json
+            Build47/census316/census316.json
+            Build47/census316/*.csv
+            Build47/census316/cases/*/log.txt
+            Build47/census316/cases/108P/*.nc
+            Build47/census316/cases/103P/*.nc
+            Build47/census316/cases/024P/*blend.txt
+            Build47/census316/cases/023P/*analysis.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: GMT-4.7-windows-candidate
           path: |
             Build47/GMT-4.7-candidate.zip

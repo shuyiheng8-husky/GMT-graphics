@@ -28,6 +28,7 @@ else:
     ROOT = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(ROOT))
 
+import compat67
 import gmt_modules_ext as ext  # noqa: E402
 import server  # noqa: E402
 
@@ -145,7 +146,16 @@ def app_run(module: str, argv: list[str], cwd: Path, session: str | None = None,
             notes = ext.preflight(module, staged, scwd, GMT, env)
         except RuntimeError as exc:
             return {"argv": shown, "fields": fields, "code": -1, "out": "", "err": f"软件拒绝：{exc}", "app_reject": True}
-        code, out, err = _call([GMT, module] + [str(a) for a in staged], scwd, env, stdin, timeout)
+        actual, text_result, note = compat67.plan(module,staged,scwd)
+        if note:
+            notes.append(note)
+        if actual:
+            code,out,err = _call([GMT,*actual],scwd,env,stdin,timeout)
+            compat67.finish(module,staged,actual,scwd,code)
+            shown=actual
+        else:
+            code,out,err = 0,text_result,""
+            shown=["compat67",*shown]
     finally:
         ext.stage_finish(info)
     code, why, kind = ext.judge_result(module, code, err)
@@ -505,8 +515,8 @@ def prepare() -> None:
     _w("mgd77_col.txt", "".join(f"{i * 1.5}\n" for i in range(12)))
     _w("fault.txt", "150 19\n150 21\n")
     _w("batch_main.bat", "gmt begin\ngmt math -T0/10/1 T %BATCH_COL0% MUL = %BATCH_NAME%.txt\ngmt end\n")
-    _w("batch_bad.bat", "gmt begin\nif %BATCH_COL0%==2 gmt nosuchmodule\nif %BATCH_COL0%==2 exit /b 1\n"
-       "gmt math -T0/1/1 T = %BATCH_NAME%.txt\ngmt end\n")
+    _w("batch_bad.bat", "gmt begin\nif %BATCH_COL0%==2 gmt nosuchmodule\n"
+       "if NOT %BATCH_COL0%==2 gmt math -T0/1/1 T = %BATCH_NAME%.txt\ngmt end\n")
     _w("movie_main.bat", "gmt begin\ngmt basemap -R0/10/0/10 -JX5c -X0.5c -Y0.5c -Baf\n"
        "echo %MOVIE_COL0% 5 | gmt plot -Sc0.8c -Gred\ngmt end\n")
     _w("01010001.a77", "\n".join((D / "01010001.mgd77").read_text().splitlines()[24:]) + "\n")
@@ -725,7 +735,7 @@ def execute(case: dict) -> dict:
     res = app_run(m, case.get("a", []), cdir, session, stdin=case.get("stdin"), env_extra=env,
                   timeout=case.get("timeout", 300), fields_extra=case.get("fx"))
     log.append(("软件拒绝运行：" + res["err"]) if res.get("app_reject") else
-               f"gmt {' '.join(res['argv'])}  → exit {res['code']}")
+               f"{'' if res['argv'][0]=='compat67' else 'gmt '}{' '.join(res['argv'])}  → exit {res['code']}")
     if m == "subplot" and res.get("app_reject"):
         ext.abandon_session(GMT, cdir, {**server.gmt_env(session), **env})
     else:

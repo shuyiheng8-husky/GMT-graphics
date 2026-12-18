@@ -1,0 +1,47 @@
+from pathlib import Path
+import pytest
+import compat67
+import gmt_semantics as sem
+import gmt_modules_ext as ext
+ROOT=Path(__file__).resolve().parents[1]
+
+def test_magnetic_options():
+    assert {r["flag"] for r in sem.views("mlconverter")}==set("ASTGV")
+    fields=dict(table_path=str(ROOT/"sample/chrons.gmt"),opt_T="c",opt_A_on="1")
+    args,_=ext.build_module_command(sem.module("mlconverter"),fields,{},ROOT,"test")
+    actual,out,note=compat67.plan("mlconverter",args,ROOT)
+    assert not actual and "GSFML" in note
+    assert [float(r.split()[2]) for r in out.splitlines()]==[0.78,1.95]
+    assert "C2n" in out
+    assert "0.781" in compat67.ml_table([args[0],"-To","-G"],ROOT)[0]
+
+def test_unknown_and_strict(tmp_path):
+    s=(ROOT/"sample/chrons.gmt").read_text().replace("C2n","UNKNOWNn").replace("C1n","c1n")
+    (tmp_path/"a").write_text(s)
+    assert compat67.ml_table(["a","-S"],tmp_path)[0].count("NaN")==2
+    assert compat67.ml_table(["a"],tmp_path)[0].count("NaN")==1
+    with pytest.raises(RuntimeError):
+        compat67.plan("mlconverter",["a","-A","-G"],tmp_path)
+
+def test_merge_replaces_only_named_pair(tmp_path):
+    original="# head\n> a b 1\n1 2\n> a c 1\n3 4\n"
+    (tmp_path/"a").write_text(original)
+    (tmp_path/"b").write_text("> a b 2\n5 6\n7 8\n")
+    assert compat67.merge(["-Aa","-Mb"],tmp_path)[0]==original.replace("a b 1\n1 2","a b 2\n5 6\n7 8")
+    assert (tmp_path/"a").read_text()==original
+
+def test_fz_temporary_copy(tmp_path):
+    p=tmp_path/"az_analysis.txt"
+    raw=(ROOT/"packaging/census_fixtures/fzan_analysis.txt").read_bytes()
+    p.write_bytes(raw)
+    args=["-Taz","-Sd","-Fg100"]
+    cmd,_,note=compat67.plan("fzblender",args,tmp_path)
+    assert note and cmd[-1]!="-Taz"
+    compat67.finish("fzblender",args,cmd,tmp_path,1)
+    assert p.read_bytes()==raw and list(tmp_path.iterdir())==[p]
+
+def test_two_station_grid(tmp_path):
+    (tmp_path/"stations").write_text("150 20\n160 20\n")
+    args=["stations","-I1","-R140/170/10/30","-Lk","-Gd.nc"]
+    ext.preflight("sphdistance",args,tmp_path)
+    assert compat67.plan("sphdistance",args,tmp_path)[0][-4:]==["SDIST","MIN","=","d.nc"]

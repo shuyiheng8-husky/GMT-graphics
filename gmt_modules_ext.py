@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import compat67
 import shutil
 import subprocess
 import threading
@@ -339,7 +340,14 @@ def preflight(name: str, args: list[str], cwd: Path | None = None, gmt: str | No
 
     if name in ("sphdistance", "sphinterpolate", "sphtriangulate", "triangulate") and files:
         pts = sorted(set(_table_rows(files[0], 2)))
-        if len(pts) < 3:
+        if name == "sphdistance" and len(pts) == 2:
+            try:
+                supported = compat67.two_sites([str(a) for a in args],Path(cwd or "."))
+            except (OSError,ValueError) as exc:
+                raise RuntimeError(str(exc)) from exc
+            if not supported:
+                raise RuntimeError("两个站点只支持用 -R、-I、-G 和 -Lk 计算千米距离。")
+        elif len(pts) < 3:
             raise RuntimeError(f"{name} 至少需要 3 个不重合的点，当前只有 {len(pts)} 个（重复点只算一次）。")
         if name == "triangulate" and _collinear(pts):
             raise RuntimeError("triangulate 的输入点全部共线，无法组成三角形。")
@@ -701,7 +709,8 @@ def load_catalog(root: Path) -> dict:
     p = root / "module_catalog.json"
     if not p.exists():
         return {"modules": [], "groups": [], "module_count": 0}
-    return json.loads(p.read_text(encoding="utf-8"))
+    from param_guide import attach_magnetic
+    return attach_magnetic(json.loads(p.read_text(encoding="utf-8")))
 
 
 def module_by_name(catalog: dict, name: str) -> dict | None:
@@ -1029,8 +1038,12 @@ def run_module(ctx: dict, fields: dict, files: dict) -> dict:
                     if str(piece).startswith("-G") and not Path(str(piece)[2:]).is_file():
                         raise RuntimeError(f"grdtrack 找不到网格文件：{str(piece)[2:]}")
             staged_args, staged_cwd, stage_info = stage_call(args, jobdir, name)
-            full = [GMT, name] + staged_args
-            log.cmd(full)
+            actual, text_result, message = compat67.plan(name,staged_args,staged_cwd)
+            full = [GMT,*actual]
+            if message:
+                log.add(message)
+            if actual:
+                log.cmd(full)
             if stage_info:
                 log.add("路径含非英文目录，已复制到 ASCII 工作目录。对照见 path_map.txt")
             env = ctx["gmt_env"]()
@@ -1042,11 +1055,20 @@ def run_module(ctx: dict, fields: dict, files: dict) -> dict:
                 stdout_path = Path(out_file)
                 stdout_path.parent.mkdir(parents=True, exist_ok=True)
             cancel = ctx.get("cancel")
-            if stdout_path is not None:
-                with open(stdout_path, "wb") as fo:
-                    proc = subprocess.Popen(full, cwd=str(jobdir), env=env, stdin=subprocess.DEVNULL, stdout=fo, stderr=subprocess.PIPE)
+            if text_result is not None:
+                stdout_text = text_result
+                if stdout_path is not None:
+                    stdout_path.write_text(text_result, encoding="utf-8")
+                    log.add(f"标准输出已写入: {stdout_path}")
+                else:
+                    log.add(text_result[:20000])
+            elif stdout_path is not None:
+                import tempfile
+                with open(stdout_path, "wb") as fo, tempfile.TemporaryFile() as errors:
+                    proc = subprocess.Popen(full, cwd=str(jobdir), env=env, stdin=subprocess.DEVNULL, stdout=fo, stderr=errors)
                     _wait_cancel(proc, cancel)
-                    err_b = proc.stderr.read() if proc.stderr else b""
+                    errors.seek(0)
+                    err_b = errors.read()
                     code = proc.returncode
                 err = (err_b or b"").decode("utf-8", "replace")
                 for line in err.splitlines():
@@ -1064,8 +1086,11 @@ def run_module(ctx: dict, fields: dict, files: dict) -> dict:
                 def _drain():
                     box["out"], box["err"] = proc.communicate()
 
-                threading.Thread(target=_drain, daemon=True).start()
+                reader = threading.Thread(target=_drain, daemon=True)
+                reader.start()
                 _wait_cancel(proc, cancel)
+                reader.join()
+                compat67.finish(name,staged_args,actual,jobdir,proc.returncode)
                 out_b, err_b = box.get("out"), box.get("err")
                 stdout_text = (out_b or b"").decode("utf-8", "replace")
                 err = (err_b or b"").decode("utf-8", "replace")
@@ -1274,11 +1299,13 @@ _PORT_OVERRIDE = {
 
 # 这些模块的 -G 是输出网格。project 的 -G 是测线间距，不能算在这里。
 _GRID_PRODUCTS = {
+    "sphdistance",
     "grdblend", "grdconvert", "grdedit", "grdflexure", "grdlandmask", "grdmask",
     "grdpaste", "grdtrend", "sph2grd", "img2grd", "segy2grd", "grdfft",
     "grdinterpolate", "grdredpol", "grdseamount", "grdgdal",
 }
 _TABLE_PRODUCTS = {
+    "mlconverter", "x2sys_merge", "x2sys_list", "x2sys_solve",
     "filter1d", "fitcircle", "gmtconnect", "gmtregress", "gmtsimplify", "gmtspatial",
     "gmtsplit", "gmtvector", "trend1d", "trend2d", "project", "mapproject", "sample1d",
 }
@@ -1287,10 +1314,11 @@ _INFO_MODULES = {"grdinfo", "gmtinfo", "grdvolume"}
 _GRID_INPUTS = {"dimfilter", "gravfft"}
 
 _GRID_WRITERS = {
+    "sphdistance",
     "grdcut", "grdgradient", "grdsample", "grdfilter", "grdclip", "grdfill", "grdproject",
     "surface", "xyz2grd", "nearneighbor", "triangulate", "greenspline", "sphinterpolate",
 }
-_TABLE_WRITERS = {"blockmean", "blockmedian", "blockmode", "grdtrack", "grd2xyz", "gmtconvert", "gmtselect", "project", "mapproject", "sample1d",
+_TABLE_WRITERS = {"mlconverter", "x2sys_merge", "blockmean", "blockmedian", "blockmode", "grdtrack", "grd2xyz", "gmtconvert", "gmtselect", "project", "mapproject", "sample1d",
                   "mgd77list", "x2sys_cross", "x2sys_datalist", "x2sys_list", "x2sys_report", "x2sys_solve", "x2sys_get"}
 _CPT_WRITERS = {"makecpt", "grd2cpt"}
 _KNOWN_SAMPLES = {
@@ -2162,7 +2190,8 @@ def run_workflow(ctx: dict, spec: dict) -> dict:
             session = "flow_" + job + "_" + str(fig_i)
             session_open = session
             log.add(f"— 成图会话 {png_name}（{len(ordered)} 个模块，{dpi} dpi）")
-            ctx["run_gmt"](["begin", png_name, "png,pdf", f"E{dpi}"], jobdir, log, session=session)
+            session_name = "figure_"+str(fig_i) if os.name=="nt" and _non_ascii(png_name) else png_name
+            ctx["run_gmt"](["begin", session_name, "png,pdf", f"E{dpi}"], jobdir, log, session=session)
             if any(_non_ascii(json.dumps(nodes[i]["fields"], ensure_ascii=False)) for i in ordered):
                 if cjk_env():
                     ctx["run_gmt"](cjk_font_args(), jobdir, log, session=session)
@@ -2186,14 +2215,14 @@ def run_workflow(ctx: dict, spec: dict) -> dict:
                 detail[nid] = {"state": "ok", "seconds": round(time.time() - t0, 2), "argv": "gmt " + name + " " + " ".join(args)}
             ctx["run_gmt"](["end"], jobdir, log, session=session)
             session_open = None
-            png_path = jobdir / f"{png_name}.png"
-            pdf_path = jobdir / f"{png_name}.pdf"
+            png_path = jobdir / f"{session_name}.png"
+            pdf_path = jobdir / f"{session_name}.pdf"
             fig_dir = ctx["OUTPUT"] / "jobs" / job / png_name
             fig_dir.mkdir(parents=True, exist_ok=True)
             copied, copied_disk = {}, {}
             for ext, src in (("png", png_path), ("pdf", pdf_path)):
                 if src.exists():
-                    final = fig_dir / src.name
+                    final = fig_dir / f"{png_name}.{ext}"
                     shutil.copy2(src, final)
                     copied[ext] = str(final)
                     copied_disk[ext] = str(final)
@@ -2456,6 +2485,17 @@ def workflow_script(ctx: dict, spec: dict, *, assets: Path | None = None) -> str
                 body = staged[body]
             cooked.append(_qarg(prefix + body))
         command = " ".join(["gmt", name, *cooked])
+        if name in {"mlconverter","x2sys_merge","sphdistance","fzblender","fzanalyzer"}:
+            # Reproduce desktop compatibility decisions, including the exact timescales.
+            root = Path(ctx["ROOT"])
+            sources = ["compat67.py"] + (["chron67.py"] if name=="mlconverter" else [])
+            for source in sources:
+                if assets:
+                    shutil.copy2(root/source,assets/source)
+                    prep.append('cp -- "$HERE"/'+_qarg(assets.name+"/"+source)+" job/"+source)
+                else:
+                    prep.append("cat > job/"+source+" <<'GMT_PY_END'\n"+(root/source).read_text(encoding="utf8")+"\nGMT_PY_END")
+            command = " ".join(["python3","job/compat67.py",name,*cooked])
         if redir:
             command += " > " + _qarg(output(redir))
         return "\n".join(prep + [command] + post)

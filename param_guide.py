@@ -251,3 +251,33 @@ def problem(entry,value):
     if rule=="shift" and value and re.search(r"^-[XY]|[°%]$",value):
         return "只填纸面距离，例如 0.5c，不要附加选项名或角度。"
     return ""
+
+# Windows 6.7.0 omitted the mlconverter entry point, so --help yields no schema.
+def magnetic_fields():
+    result={}
+    for flag,title,effect,hint,picks,unset,caution,syntax in [
+        ("T","磁极性年代表","同一磁性时的年龄随标尺变化。用于年代对比时，全图应采用同一套标尺。","选择一个字母",
+         [("CK 1995","c"),("Gee & Kent 2007","g"),("Gradstein 2004","s"),("Ogg 2012","o")],
+         "采用 Gee & Kent 2007。","例如 C1n 老端在 CK 1995 中为 0.78 Ma，在 Ogg 2012 中为 0.781 Ma。","-Tc|g|s|o"),
+        ("S","严格匹配编号","只接受标准磁性时编号。拼写不合规范的记录会保留坐标，年龄记为 NaN。","开关，无需数值",
+         [("严格匹配","")],"允许忽略大小写、点号和连字符进行匹配。","检查标点与末尾正反极性 n、r。","-S"),
+        ("A","保留原始属性","把编号、端点、板块等六项属性附在经度、纬度和年龄之后，便于回溯。","开关，无需数值",
+         [("追加属性","")],"只输出经度、纬度和年龄三列。","不能与 -G 同用。","-A"),
+        ("G","输出地理点文件","在 GMT/OGR 属性表末尾新增 AnomalyAge，保留点位置。","留空启用，或填 s",
+         [("原编号",""),("规范编号","s")],"输出文本表。","需要完整的 OGR 属性名和类型声明，不能同时选 -A。","-G[s]"),
+        ("V","日志级别","控制兼容命令的提示量，不改变换算值。","选择日志级别",
+         [("静默","q"),("概要","i")],"显示记录数和未知年龄的数量。","遇到 NaN 时先检查编号和年代表。","-V[q|e|w|t|i|c|d]")]:
+        result["mlconverter:"+flag]=dict(title=title,zh=effect,hint=hint,picks=picks,fill=hint+"。"+
+            "，".join(title+" 填 "+v if v else title+" 只需启用" for title,v in picks),unit="年龄单位 Ma（百万年），选项本身无单位。",
+            range="可用写法 "+syntax,unset=unset,depends="输入 GMT/OGR 点表，第二项用 y 取年轻端或 o 取年老端。",syntax=syntax,
+            errors=caution,example=" / ".join("-"+flag+v for _,v in picks),orig=syntax,required=False,skip=False)
+    return result
+
+MAGNETIC=magnetic_fields()
+
+def attach_magnetic(cat):
+    for m in cat.get("modules",[]):
+        if m["name"]=="mlconverter":
+            m["positionals"][0].update(label="磁性时点表（GMT/OGR）",required=True)
+            m["options"]=[dict(id="opt_"+k[-1],flag=k[-1],label=e["title"],type="text",doc=e["orig"],placeholder=e["hint"]) for k,e in MAGNETIC.items()]
+    return cat

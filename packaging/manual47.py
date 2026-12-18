@@ -8,7 +8,9 @@ sys.path.insert(0, str(root))
 import gmt_semantics as sem
 docs = root / "docs"
 docs.mkdir(exist_ok=True)
-data = sem.help_data()
+from param_guide import MAGNETIC
+data = sem.help_data().copy()
+data["params"]={**data["params"],**MAGNETIC}
 style = """<meta charset=utf-8><style>
 body{font:16px/1.65 'Noto Sans CJK SC','Microsoft YaHei',sans-serif;max-width:950px;margin:4% auto;padding:0 4%;color:#203945;overflow-wrap:anywhere}
 h1,h2{color:#11455a;line-height:1.35}h2{border-top:3px solid #147d80;padding-top:14px}a,b,h3{color:#086b70}h3{margin-bottom:4px}code{white-space:pre-wrap;color:#17415f}small{color:#536a72}
@@ -19,7 +21,7 @@ intro="""<h1>GMT 绘图工作台 4.7</h1>
 <p>用户手册　｜　参数面板修订版　·　GMT 6.7.0</p>
 <p>示例使用随项目分发的数据。目录列出可选模块，实际验证范围请查 verification 中的逐项记录。Windows 发布版尚未验收。</p>
 <h2>01　打开工作台与第一幅地形图</h2>
-<p>源码环境需 Python、PyQt5 和 Pillow。Windows 便携包完整解压后双击 GMT-Graphics.exe。源码版安装 Python 依赖后运行 start_gui.bat。保持 gmt、static、sample、examples 与两个 JSON 文件的相对位置。左下角若显示未找到 GMT，可编辑工程，无法计算。</p>
+<p>源码环境需 Python、PyQt5 和 Pillow。Windows 便携包完整解压后双击 GMT绘图工具.exe。源码版安装 Python 依赖后运行 start_gui.bat。保持 gmt、static、sample、examples 与两个 JSON 文件的相对位置。左下角若显示未找到 GMT，可编辑工程，无法计算。</p>
 <p>从帮助菜单选择“示例工程”，打开 A_西太平洋。选中 grdcut，依次核对西、东、南、北四个框为 148、162、14、26。输入 sample_grid_wpac.grd 以度表示坐标，间距 10 弧分。区域宽 14°，网格线配准包括两端，因此应有 14×6+1=85 列、73 行。</p>
 <p>点全图预览。检查图窗中的海岸线、深海区和色标，再回到 makecpt 更改颜色，重新预览。两次预览都应标为 120 dpi。水深的负值越小，海底越深。若极值偏离 −7558 至 −1363 m，先查数据源和四界，暂停导出。</p>
 <h2>02　从空白画布连线</h2>

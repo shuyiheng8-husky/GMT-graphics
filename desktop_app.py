@@ -179,7 +179,7 @@ SHORTCUTS_TEXT = """快捷键
   6. 中文路径或空格：软件会自动中转到 C:\\Users\\Public\\gmt_stage 运行，不需要手动改名。
   7. 运行很慢或想中止：工具栏「停止」。中止后图窗不会显示旧结果。
   8. 程序意外关闭：重新打开后所有工作流页会自动恢复；已保存的工程文件不受影响。
-  9. mlconverter 在当前验证中未能完成磁性时换算。请勿把输出用于科学解释。
+  9. mlconverter 使用 GMT 6.7.0 的四套磁性时年代表做兼容换算。未知年龄显示为 NaN。
 """
 
 
@@ -2601,7 +2601,7 @@ class MainWindow(QMainWindow):
         self._proj_warn = ("", None)
         self._form_inputs(node)
         self._form_friendly(node)
-        if node.module in SUBCMD or node.module == "mlconverter":
+        if node.module in SUBCMD or (node.module == "mlconverter" and node.fields.get("subcmd")):
             self._form_sub(node)
         self.common_layout.addStretch(1)
         self.adv_layout.addStretch(1)
@@ -3132,7 +3132,7 @@ class MainWindow(QMainWindow):
         title = "转换参数" if node.module == "mlconverter" else "子命令 / 位置参数"
         self.common_layout.addWidget(self._section_row(title, "misc"))
         if node.module == "mlconverter":
-            note = QLabel("这个模块没有拆开的开关。文件用上面的输入，其余参数写在这里，会原样放进命令。")
+            note = QLabel("旧工程附加选项。改用单独的开关前请删除重复项。")
             note.setWordWrap(True)
             self.common_layout.addWidget(note)
         edit = QLineEdit(node.fields.get("subcmd") or "")
@@ -4143,6 +4143,7 @@ def run(argv=None) -> int:
             app.processEvents()
             app.processEvents()
             win.grab().save(str(server.OUTPUT / "ui_main_ran.png"))
+            (server.OUTPUT / "run.log").write_text(win.log.toPlainText(),encoding="utf8")
             if not win.viewer.isVisible() or win.viewer.tabs.count() < 1:
                 return selftest_exit("run", viewer_visible=False)
             win.viewer.resize(1200, 780)

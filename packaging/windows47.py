@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAM = "GMT绘图工具.exe"
-SOURCES = ["desktop_app.py", "gmt_modules_ext.py", "gmt_semantics.py", "help_updates.py", "param_guide.py",
+SOURCES = ["compat67.py", "chron67.py", "validation.md", "desktop_app.py", "gmt_modules_ext.py", "gmt_semantics.py", "help_updates.py", "param_guide.py",
            "gmt_icons.py", "server.py", "cpt_colors.py", "module_catalog.json", "gmt_help_zh.json",
            "gmt", "static", "cpt_user", "sample", "tests", "examples", "packaging",
            "README.md", "start_gui.bat"]
@@ -83,7 +83,7 @@ def main():
             report.write_text(json.dumps(record,indent=2))
             if digest(verify / PROGRAM) != record["exe"]:
                 raise RuntimeError("测试期间 EXE 哈希变化")
-        for source in ("output","work/census316"):
+        for source in ("output","work/census316","work/parameter-check"):
             if (verify/source).is_dir():
                 shutil.copytree(verify/source, out/Path(source).name)
         result = verify / "work/census316/census316.json"
