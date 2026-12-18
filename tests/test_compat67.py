@@ -74,3 +74,15 @@ def test_crossover_port_reaches_argv(tmp_path):
                  {"src":{"table":str(source)}},{"src":{"module":"x2sys_cross"}})
         args,_=ext.build_module_command(mod,fields,{},tmp_path,"cross")
         assert args.count(str(source))==1
+
+
+def test_context_examples_and_units():
+    assert "输出" in sem.param_help("coast","d")["title"]
+    assert sem.param_help("coast","d")["example"]=="-do-9999+c2"
+    assert sem.param_help("meca","d")["example"]=="-di-9999+c2"
+    assert "0.5p,black" in sem.param_help("plot","W")["example"]
+    assert "M12c" in sem.param_help("basemap","J")["fill"]
+    assert "0.004" in sem.param_help("segy2grd","I")["fill"]
+    for e in sem.help_data()["params"].values():
+        assert " … " not in e["example"]
+        assert "默认）。" not in e["unset"]

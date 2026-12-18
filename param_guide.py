@@ -200,7 +200,7 @@ def enrich(params):
                 "经纬度用度，直角坐标沿用数据单位。","常规四界要求西小于东、南小于北，地理纬度在 −90 到 90 度之间。",
                 "同一成图会话可继承已有范围。独立计算网格时应明确指定四界或提供可读出范围的网格。",
                 "网格的四界、间距和配准方式共同决定行列数。","跨 180° 时可用 176/190，不能直接把东界写成 −170 并假定程序识别方向。")
-        elif flag=="J" and orig.startswith("+dh Specifying") and module not in ("grdcut","mapproject","grdproject"):
+        elif flag=="J" and (module=="basemap" or orig.startswith("+dh Specifying")) and module not in ("grdcut","mapproject","grdproject"):
             guide(e,"地图投影与尺寸","投影决定图上形状、面积或距离的变形。大写代号通常按图宽，小写通常按比例尺。","代号与尺寸，如 M12c",
                 [("墨卡托 12 cm","M12c"),("全球温克尔","R16c")],
                 "区域地图可先试 M12c。全球图可试 R16c（温克尔三重投影）。普通直角坐标图用 X12c/8c。若需圆锥投影，在投影面板逐项填写中央经线和标准纬线。",
@@ -289,6 +289,7 @@ def enrich(params):
             e["required"]=False
         if e.get("title") and flag in ("B","U","V","p","t","c","X","Y"):
             e["syntax"] = e["syntax"].split(" Specify ")[0]
+        refine(key, e)
         if not e.get("title"):
             zh=e["zh"].strip()
             parts=re.split(r"[：。；，]",zh,maxsplit=1)
@@ -369,3 +370,323 @@ def attach_magnetic(cat):
             m["positionals"][0].update(label="磁性时点表（GMT/OGR）",required=True)
             m["options"]=[dict(id="opt_"+k[-1],flag=k[-1],label=e["title"],type="text",doc=e["orig"],placeholder=e["hint"]) for k,e in MAGNETIC.items()]
     return cat
+
+
+def refine(key, e):
+    """仅在同模块同选项下展示实测填值，避免把语法占位符当成命令。"""
+    module, flag = key.split(":")
+    option = "-" + flag
+    grammar = e["syntax"]
+    if flag == "d" and grammar.startswith("-do"):
+        e.update(title="输出缺测码",zh="写出表格时把 NaN 换成指定的数字，便于其他软件识别缺测记录。",
+                 syntax="-do<nodata>[+c<col>]",orig="Replace any NaNs in output data with <nodata>. +c Append first column to be affected [2].",
+                 fill="填 o-9999 把缺测值写成 −9999。附加 +c2 从第 3 列开始替换，列号从 0 起算。",hint="如 o-9999",
+                 example="-do-9999+c2",range="使用接收软件约定的缺测标记。",unit="与对应输出列一致。",
+                 unset="输出时保留 NaN。",depends="仅影响表格输出，不改变输入数据。",errors="不要选取可能与有效高程或异常值重合的数字。")
+    elif flag == "d" and "i-9999" in e["fill"]:
+        e["example"]="-di-9999+c2"
+        if "[i|o]" in grammar:
+            e.update(zh="读入时把指定数字换成 NaN，写出时也可把 NaN 换成缺测码。",fill=e["fill"]+" 写出缺测码用 o-9999。省略方向时同时作用于输入和输出。")
+    if key in ("grdedit:J","xyz2grd:J","surface:J"):
+        e.update(title="网格坐标参考系",zh="在支持的网格文件中记录坐标参考系。写入标识不会换算坐标或重采样。",
+                 fill="先核对数据来源。只有原坐标确为 WGS 84 经纬度时，才可填 EPSG:4326。",syntax="-J<crs>",example="-JEPSG:4326",
+                 range="使用与原始数据一致的坐标参考系。",unit="坐标单位由参考系确定。",depends="输出格式需支持坐标系元数据。",
+                 errors="需要变换网格坐标时使用 grdproject。不能靠改写标识纠正坐标偏移。")
+    elif key in ("grdproject:J","mapproject:J","gmtselect:J"):
+        e.update(title="坐标投影",zh={"grdproject":"在地理网格和投影网格之间转换并重新采样。","mapproject":"在经纬度和投影平面坐标之间换算点的位置。","gmtselect":"将输入坐标投影后再做空间筛选，改变距离判据的坐标空间。"}[module],
+                 syntax="-J<projection>",fill="输入投影代号及参数。例如 M10c 表示宽 10 厘米的墨卡托投影。换算前核对区域与输出长度单位。",
+                 unit="图宽 c 表示厘米。实际坐标单位需结合模块设置。",range="墨卡托投影不能包含极点。",errors="投影后的平面距离与球面距离不同。",example="-JM10c")
+    elif key=="backtracker:D":
+        e.update(fill="填 b 从较老的位置推到较年轻的位置。填 f 从较年轻的位置反推到较老的位置。",unset="采用 b。",range="二选一，填小写 b 或 f。",example="-Db")
+    elif grammar.startswith("-G<outgrid>") and e["fill"].startswith("在框里"):
+        e.update(title="输出网格",fill="指定新的网格文件名或可写路径。如需多个结果，按模块要求保留文件名模板中的格式符。",hint="输出网格名称",
+                 unit="文件名不带物理单位。",range="文件名或路径，可附格式与缩放选项。",errors="输出与输入应使用不同文件名。写入整数网格前检查量程、缩放因子和缺测码。")
+        if module not in ("gpsgridder","earthtide","grdseamount","grdflexure","grdpmodeler","grdrotater","grdgravmag3d","gmtgravmag3d"):
+            e["example"]="-Gresult.nc"
+        elif module=="gpsgridder":
+            e["example"]="-Gvelocity_%s.nc"
+            e["fill"]+=" 两个分量分别输出，文件名中用 %s 区分。"
+    elif grammar.startswith("-I<xinc>") and e["fill"].startswith("在框里"):
+        e.update(title="网格间距",fill="先填横向间距。两轴间距不同时用斜杠分隔，如 1/2。地理网格可以填 10m 表示 10 弧分。",hint="横向间距/纵向间距",
+                 unit="直角坐标用轴的单位。地理网格中 m 为弧分，s 为弧秒。",range="间距为正，和区域及配准方式共同决定节点数。",
+                 errors="间距减半时，二维等范围网格的节点数约增为四倍。加密不能补足观测。",example="-I1/2")
+    elif grammar.startswith("-W[<width>") and "<color>" in grammar and e["fill"].startswith("在框里"):
+        e.update(fill="按线宽、颜色、线型顺序用英文逗号分隔。0.5p,black 是黑色实线，0.5p,black,- 是黑色虚线。",
+                 syntax="-W[<width>],[<color>],[<style>]",unit="p 为磅，c 为厘米，i 为英寸。",range="线宽非负。RGB 三个通道各为 0 到 255。",
+                 example="-W0.5p,black",errors="改颜色而保留默认线宽时可直接填颜色名。线过粗会遮挡邻近细节。")
+    elif grammar=="-G<fill>" and e["fill"].startswith("在框里"):
+        e.update(fill="可输入颜色名、灰度或以斜杠分隔的红绿蓝分量。例如 32/99/155 为蓝色。",unit="颜色通道无量纲。",
+                 range="RGB 各通道为 0 到 255。",example="-G32/99/155",errors="RGB 分量用斜杠分隔，英文逗号用于分隔画笔属性。")
+    elif flag=="a" and e["orig"].startswith("Aspatial data selection"):
+        e.update(title="矢量属性列",fill="把属性名映射到指定列。填 2=depth 将名为 depth 的字段放到第 3 列，多组用英文逗号分隔。",
+                 range="列号从 0 开始。",unit="沿用属性字段的单位。",example="-a2=depth",errors="先核对矢量文件属性名和大小写，避免占用坐标列。")
+    elif flag=="l" and e["orig"].startswith("Add symbol"):
+        e.update(title="自动图例标签",fill="填图例中的文字，例如 Stations。可在标签后接 + 修饰符控制图例外观。",
+                 unit="标签为文本。",range="标签可以包含空格。",example="-lStations",errors="相同图层重复加入会产生重复图例项。")
+    if flag=="i" and "0,1,2" in e["fill"] and not e.get("picks"):
+        e["example"]="输入至少有三列时选取前三列  -i0,1,2"
+    if flag=="e" and "EQ01" in e["fill"]:
+        e["example"]="保留含 EQ01 的记录  -eEQ01"
+    if flag=="j" and grammar.startswith("-j") and "球" in e["zh"] and "e" in grammar:
+        e.update(fill="填 g 用球面大圆距离，e 用椭球测地线，f 用局部平面近似。",example="-je",
+                 errors="长距离、高纬度或跨日期变更线时，不宜用局部平面近似。")
+    if flag=="E" and grammar.startswith("-E<rottable>"):
+        e.update(fill="输入旋转模型文件路径。模型应覆盖待重建的年龄，核对板块编号和旋转方向。",
+                 example="若模型文件为 rot.txt，写作 -Erot.txt",errors="不同重建模型使用的板块编号可能不同。")
+    if key in ("meca:C","coupe:C"):
+        e["example"]="深度色带文件为 depth.cpt 时用 -Cdepth.cpt"
+    if key=="segy2grd:I":
+        e.update(title="道间距与纵向采样间隔",zh="设置地震剖面写入网格的横向和纵向间距。纵向间隔应与地震道的采样单位匹配。",
+                 fill="例如每道占 1 个横坐标单位，时间轴以秒计，采样间隔 4 毫秒时填 1/0.004。",
+                 unit="横轴沿用道坐标单位，纵轴按时间或深度轴的实际单位。",example="-I1/0.004",
+                 errors="确认道头采样间隔的单位。4 毫秒为 0.004 秒。")
+    if key=="project:G":
+        e.update(fill="在以 -C 和 -E 指定两端的地理测线上，同时启用 -Q 时填 10 表示每 10 千米采一个点。",unit="启用 -Q 时为千米。",example="-C150/20 -E160/25 -G10 -Q",
+                 errors="生成采样点时不需要输入点表。取样地形还需连接 grdtrack。")
+    if e.get("picks") and (" … " in e["example"] or e["example"]==option):
+        e["example"]="  /  ".join(f"{name}  {option}{v}" for name,v in e["picks"])
+    sample = CASE_VALUES.get(key)
+    if sample:
+        value,case=sample
+        if not e.get("picks") and (" … " in e["example"] or e["example"]==option):
+            e["example"]=f"用例 {case} 中的写法  {option}{value}"
+    if e["fill"].startswith("在框里"):
+        if e.get("picks"):
+            e["fill"]="。".join(f"{label}填 {v}" if v else f"{label}只需启用该项" for label,v in e["picks"])+"。"
+        elif sample:
+            e["fill"]=f"试算时在值框填 {value}，对应验收用例 {case}。使用自己的数据时，请核对上面的用途和单位。"
+        elif e.get("toggle") or grammar==option or grammar.startswith(option+" "):
+            e["fill"]=f"启用后写入 {option}，不用重复输入选项名。"
+        else:
+            fmt=grammar[len(option):] if grammar.startswith(option) else grammar
+            e["fill"]="填写格式为 "+fmt+"。"
+            if "<" in fmt:e["fill"]+="用实际值替换尖括号及其中的名称。"
+            if "[" in fmt:e["fill"]+="方括号表示可选部分，不输入括号。"
+            if "|" in fmt:e["fill"]+="竖线分开的写法任选其一。"
+    if " … " in e["example"] or e["example"]==option and not e.get("toggle"):
+        if e.get("toggle") or grammar==option or grammar.startswith(option+" "):
+            e["example"]="启用选项  "+option
+        elif e.get("hint","").startswith("如 ") and re.fullmatch(r"[A-Za-z0-9.+/,-]+",e["hint"][2:]):
+            e["example"]=option+e["hint"][2:]
+        else:
+            e["example"]="格式说明，需按数据替换  "+e["syntax"]
+    if e["unset"].endswith("默认）。") or "原文没有写明" in e["unset"]:
+        e["unset"]="关闭后不传 "+option+"，不主动指定这一项。"
+    if "没有硬性上下限" in e["range"]:
+        e["range"]="以本选项列出的格式和输入数据的有效范围为准。"
+    if "没有必须同时" in e["depends"]:
+        e["depends"]="与同一节点的数据格式和运行模式一起核对。"
+    if e["errors"].startswith("框里只填"):
+        e["errors"]="值框不写 "+option+" 前缀。"+("修饰符前不要增加空格。" if "+" in grammar else "代码区分大小写。")
+
+
+# 由 Windows 正例的 argv 提取，只保留当前模块的非路径参数。编号对应随包日志。
+CASE_VALUES = {
+    'backtracker:D': ('b', '001P'),
+    'barb:Q': ('0.6c', '002P'),
+    'barb:W': ('1p', '002P'),
+    'basemap:J': ('L155/20/15/25/10c', '003P'),
+    'batch:N': ('bt', '004P'),
+    'blockmean:I': ('1', '006P'),
+    'blockmedian:I': ('1', '007P'),
+    'blockmode:I': ('1', '008P'),
+    'coast:G': ('lightgray', '011P'),
+    'coast:S': ('lightblue', '011P'),
+    'coast:W': ('0.8p,black', '011P'),
+    'colorbar:D': ('JBC', '012P'),
+    'contour:C': ('5', '013P'),
+    'contour:W': ('0.5p', '013P'),
+    'dimfilter:D': ('0', '015P'),
+    'dimfilter:F': ('m5', '015P'),
+    'dimfilter:N': ('l4', '015P'),
+    'earthtide:L': ('150/20', '017P'),
+    'events:G': ('red', '019P'),
+    'events:L': ('t', '019P'),
+    'events:S': ('c0.5c', '019P'),
+    'events:T': ('2020-01-07T', '019P'),
+    'filter1d:F': ('g4', '021P'),
+    'fitcircle:L': ('2', '022P'),
+    'fzanalyzer:A': ('0/1/0.5', '023P'),
+    'fzanalyzer:C': ('0/1/0.5', '023P'),
+    'fzanalyzer:T': ('fzan', '023P'),
+    'fzanalyzer:W': ('0/40/10', '023P'),
+    'gmt2kml:F': ('s', '025P'),
+    'gmt2kml:N': ('+', '025P'),
+    'gmtbinstats:C': ('n', '026P'),
+    'gmtbinstats:I': ('1', '026P'),
+    'gmtbinstats:S': ('0.5', '026P'),
+    'gmtconnect:T': ('0.01', '027P'),
+    'gmtflexure:D': ('3300/2700/1030', '030P'),
+    'gmtflexure:E': ('10k', '030P'),
+    'gmtgravmag3d:C': ('2700', '032P'),
+    'gmtlogo:D': ('jTR+o0.3c+w3c', '035P'),
+    'gmtmath:C': ('1', '036P'),
+    'gmtpmodeler:S': ('a', '037P'),
+    'gmtregress:E': ('y', '038P'),
+    'gmtregress:F': ('p', '038P'),
+    'gmtregress:N': ('2', '038P'),
+    'gmtsimplify:T': ('0.1', '041P'),
+    'gmtspatial:I': ('e', '042P'),
+    'gmtvector:C': ('i', '044P'),
+    'gmtvector:T': ('p90', '044P'),
+    'gpsgridder:F': ('d4', '046P'),
+    'gpsgridder:I': ('1', '046P'),
+    'gpsgridder:S': ('0.5', '046P'),
+    'gravfft:D': ('1700', '047P'),
+    'gravprisms:F': ('f', '048P'),
+    'gravprisms:I': ('500', '048P'),
+    'grd2cpt:C': ('turbo', '049P'),
+    'grd2kml:C': ('turbo', '050P'),
+    'grd2kml:N': ('g2k', '050P'),
+    'grdbarb:Q': ('0.4c', '052P'),
+    'grdbarb:W': ('0.8p', '052P'),
+    'grdblend:I': ('1', '053P'),
+    'grdclip:S': ('b5/0', '054P'),
+    'grdfft:E': ('x+w', '059P'),
+    'grdfft:N': ('128/128', '059P'),
+    'grdfill:A': ('s', '060P'),
+    'grdfilter:D': ('0', '061P'),
+    'grdfilter:F': ('b3', '061P'),
+    'grdflexure:D': ('3300/2700/1030', '062P'),
+    'grdflexure:E': ('10k', '062P'),
+    'grdgdal:A': ('translate', '063P'),
+    'grdgradient:A': ('0', '064P'),
+    'grdgravmag3d:C': ('1700', '065P'),
+    'grdgravmag3d:I': ('5000', '065P'),
+    'grdgravmag3d:Z': ('-6000', '065P'),
+    'grdhisteq:C': ('4', '066P'),
+    'grdinterpolate:T': ('5', '069P'),
+    'grdinterpolate:Z': ('0,10', '069P'),
+    'grdlandmask:D': ('f', '070P'),
+    'grdlandmask:I': ('0.1', '070P'),
+    'grdmask:I': ('1', '071P'),
+    'grdmask:N': ('0/5/1', '071P'),
+    'grdmix:W': ('0.5', '073P'),
+    'grdpmodeler:S': ('a', '075P'),
+    'grdproject:J': ('M10c', '076P'),
+    'grdredpol:C': ('0/30', '077P'),
+    'grdrotater:E': ('0/90/5', '078P'),
+    'grdsample:I': ('0.1', '079P'),
+    'grdseamount:C': ('g', '080P'),
+    'grdseamount:I': ('1', '080P'),
+    'grdselect:A': ('i', '081P'),
+    'grdshake:C': ('a', '082P'),
+    'grdshake:M': ('7', '082P'),
+    'grdspotter:I': ('1', '083P'),
+    'grdtrend:N': ('3', '085P'),
+    'grdvector:G': ('red', '086P'),
+    'grdvector:Q': ('0.3c+e', '086P'),
+    'grdvector:S': ('i10c', '086P'),
+    'grdvector:W': ('1p', '086P'),
+    'grdview:C': ('turbo', '087P'),
+    'grdview:Q': ('s', '087P'),
+    'grdvs30:C': ('0', '089P'),
+    'greenspline:I': ('1', '090P'),
+    'greenspline:S': ('c', '090P'),
+    'greenspline:Z': ('1', '090P'),
+    'gshhg:N': ('1', '091P'),
+    'histogram:G': ('red', '092P'),
+    'histogram:J': ('X10c/6c', '092P'),
+    'histogram:T': ('0.5/4.5/1', '092P'),
+    'hotspotter:I': ('1', '093P'),
+    'image:D': ('x1c/1c+w6c', '094P'),
+    'img2grd:I': ('8', '095P'),
+    'img2grd:R': ('0/10/-5/5', '095P'),
+    'img2grd:T': ('1', '095P'),
+    'inset:D': ('jTR+w3c+o0.2c', '096P'),
+    'legend:D': ('jTR+w4c+o0.2c', '098P'),
+    'legend:F': ('+p1p', '098P'),
+    'makecpt:C': ('geo', '099P'),
+    'mapproject:J': ('M10c', '100P'),
+    'mask:G': ('lightgray', '101P'),
+    'mask:I': ('1', '101P'),
+    'mgd77convert:F': ('a', '103P'),
+    'mgd77convert:T': ('c', '103P'),
+    'mgd77header:M': ('f', '104P'),
+    'mgd77list:F': ('lon,lat,mag', '106P'),
+    'mgd77magref:A': ('+y', '107P'),
+    'mgd77magref:F': ('xyzhfdi/0', '107P'),
+    'mgd77track:W': ('1p', '111P'),
+    'movie:C': ('6cx6cx50', '113P'),
+    'movie:F': ('png', '113P'),
+    'movie:N': ('mv', '113P'),
+    'nearneighbor:I': ('1', '114P'),
+    'nearneighbor:N': ('1', '114P'),
+    'nearneighbor:S': ('2', '114P'),
+    'nswing:G': ('nsw,5', '115P'),
+    'nswing:N': ('10', '115P'),
+    'nswing:t': ('1', '115P'),
+    'originater:W': ('1000', '116P'),
+    'plot3d:G': ('red', '118P'),
+    'plot3d:S': ('u0.3c', '118P'),
+    'plot:G': ('red', '117P'),
+    'plot:S': ('c0.4c', '117P'),
+    'polar:D': ('150/20', '119P'),
+    'polar:M': ('4c', '119P'),
+    'polar:S': ('c0.3c', '119P'),
+    'polespotter:I': ('5', '120P'),
+    'project:E': ('160/20', '121P'),
+    'project:G': ('100', '121P'),
+    'psconvert:T': ('g', '122P'),
+    'rose:A': ('10', '123P'),
+    'rose:G': ('red', '123P'),
+    'rose:J': ('X8c', '123P'),
+    'rose:R': ('0/1/0/360', '123P'),
+    'rotsmoother:T': ('10', '125P'),
+    'sac:M': ('1c', '126P'),
+    'sample1d:T': ('0/10/1', '127P'),
+    'segy2grd:I': ('1/0.004', '129P'),
+    'segy:D': ('1', '128P'),
+    'segy:F': ('black', '128P'),
+    'segy:J': ('X10c/-5c', '128P'),
+    'segyz:D': ('100', '130P'),
+    'segyz:F': ('black', '130P'),
+    'segyz:J': ('X8c', '130P'),
+    'segyz:S': ('o/0', '130P'),
+    'solar:W': ('1p', '131P'),
+    'spectrum1d:D': ('1', '132P'),
+    'spectrum1d:S': ('64', '132P'),
+    'sph2grd:I': ('10', '133P'),
+    'sphdistance:I': ('1', '134P'),
+    'sphinterpolate:I': ('10', '135P'),
+    'sphtriangulate:Q': ('d', '136P'),
+    'subplot:F': ('s5c/5c', '137P'),
+    'surface:I': ('1', '138P'),
+    'talwani2d:D': ('2700', '139P'),
+    'talwani2d:T': ('-20000/40000/5000', '139P'),
+    'talwani3d:D': ('2700', '140P'),
+    'talwani3d:I': ('1000', '140P'),
+    'ternary:B': ('af', '141P'),
+    'ternary:G': ('red', '141P'),
+    'ternary:J': ('X8c', '141P'),
+    'ternary:S': ('c0.3c', '141P'),
+    'text:F': ('+f14p,39+a30', '142P'),
+    'trend1d:F': ('xmr', '143P'),
+    'trend2d:F': ('xyzmr', '144P'),
+    'trend2d:N': ('3', '144P'),
+    'velo:A': ('0.3c+e', '146P'),
+    'velo:G': ('red', '146P'),
+    'velo:S': ('e0.2c/0.95/8', '146P'),
+    'velo:W': ('0.5p', '146P'),
+    'wiggle:G': ('red+p', '147P'),
+    'wiggle:W': ('0.5p', '147P'),
+    'wiggle:Z': ('200c', '147P'),
+    'x2sys_binlist:T': ('TST', '148P'),
+    'x2sys_cross:Q': ('e', '149P'),
+    'x2sys_cross:T': ('TST', '149P'),
+    'x2sys_datalist:F': ('lon,lat,z', '150P'),
+    'x2sys_datalist:T': ('TST', '150P'),
+    'x2sys_get:T': ('TST', '151P'),
+    'x2sys_init:D': ('geoz', '152P'),
+    'x2sys_init:E': ('xyz', '152P'),
+    'x2sys_init:I': ('1', '152P'),
+    'x2sys_list:C': ('z', '153P'),
+    'x2sys_list:T': ('TST', '153P'),
+    'x2sys_put:T': ('TST', '155P'),
+    'x2sys_report:C': ('z', '156P'),
+    'x2sys_report:T': ('TST', '156P'),
+    'x2sys_solve:C': ('z', '157P'),
+    'x2sys_solve:E': ('c', '157P'),
+    'x2sys_solve:T': ('TST', '157P'),
+    'xyz2grd:I': ('1', '158P'),
+}
