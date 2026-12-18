@@ -346,7 +346,7 @@ def preflight(name: str, args: list[str], cwd: Path | None = None, gmt: str | No
             except (OSError,ValueError) as exc:
                 raise RuntimeError(str(exc)) from exc
             if not supported:
-                raise RuntimeError("两个站点只支持用 -R、-I、-G 和 -Lk 计算千米距离。")
+                raise RuntimeError("当前只有 2 个不重合的站点。请同时填写 -R、-I 和 -G，以 -Lk 计算千米距离。")
         elif len(pts) < 3:
             raise RuntimeError(f"{name} 至少需要 3 个不重合的点，当前只有 {len(pts)} 个（重复点只算一次）。")
         if name == "triangulate" and _collinear(pts):
@@ -829,6 +829,10 @@ def build_module_command(mod: dict, fields: dict, files: dict, uploads: Path, jo
     for pos in mod.get("positionals", []):
         pid = pos["id"]
         if pid in ("infile", "table") or pos.get("type") == "file":
+            # Several table-producing modules use "infile" in GMT's catalog.
+            # The visual table port, including its upstream connection, stores table_path.
+            if pid=="infile" and mod["name"] in _TABLE_PRODUCTS and fields.get("table_path"):
+                fields=dict(fields,infile_path=fields["table_path"])
             upload_key = pid  # form field name for file
             path = (fields.get(pid + "_path") or fields.get(pid) or "").strip().strip('"')
             if upload_key in files and files[upload_key][1]:
@@ -1322,7 +1326,7 @@ _TABLE_WRITERS = {"mlconverter", "x2sys_merge", "blockmean", "blockmedian", "blo
                   "mgd77list", "x2sys_cross", "x2sys_datalist", "x2sys_list", "x2sys_report", "x2sys_solve", "x2sys_get"}
 _CPT_WRITERS = {"makecpt", "grd2cpt"}
 _KNOWN_SAMPLES = {
-    "mechanisms_aki.txt", "sample_grid_wpac.grd", "sample_xyz_wpac.txt", "overlay_points.txt", "wpac_120_160_10m.grd",
+    "chrons.gmt", "mechanisms_aki.txt", "sample_grid_wpac.grd", "sample_xyz_wpac.txt", "overlay_points.txt", "wpac_120_160_10m.grd",
 }
 
 
@@ -1454,6 +1458,8 @@ def migrate_workflow(snap: dict, catalog: dict, root: Path) -> tuple[dict, list[
             "seq": raw.get("seq") if raw.get("seq") is not None else i,
             "fields": fields,
         }
+        if node["module"] in _TABLE_PRODUCTS and fields.get("infile_path") and not fields.get("table_path"):
+            fields["table_path"]=fields.pop("infile_path")
         if node["module"] in ("grdmask", "grdseamount", "mask") and fields.get("infile_path") and not fields.get("table_path"):
             fields["table_path"] = fields.pop("infile_path")
             warnings.append(f"{node['module']} 只读点表或多边形表，原“输入网格”里的文件已移到“输入表格”")
@@ -1880,7 +1886,7 @@ def _apply_ports(mod: dict, fields: dict, incoming: list[dict], products: dict, 
                 fields["opt_I_on"] = "1"
                 fields["src_intensity"] = "file"
         elif ptype == "file":
-            fields["infile_path"] = paths[-1]
+            fields["infile_path" if pid in ("infile","file","") else pid+"_path"] = paths[-1]
     if str(fields.get("hillshade", "")) == "0":
         fields["opt_I_on"] = "0"
     elif fields.get("src_intensity") == "manual":

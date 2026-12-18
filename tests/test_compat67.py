@@ -64,3 +64,13 @@ def test_context_sensitive_help():
     assert "像元" in sem.param_help("blockmean","r")["zh"]
     assert "投影" not in sem.param_help("surface","J").get("title","") or not sem.param_help("surface","J").get("picks")
     assert "输入" in sem.param_help("plot","b")["title"]
+
+def test_crossover_port_reaches_argv(tmp_path):
+    source=tmp_path/"crossings.txt"
+    source.write_text("8 sa sb\n")
+    for module in ("x2sys_list","x2sys_solve"):
+        mod=sem.module(module)
+        fields=ext._apply_ports(mod,{},[{"from":"src","from_port":"table","to_port":"infile"}],
+                 {"src":{"table":str(source)}},{"src":{"module":"x2sys_cross"}})
+        args,_=ext.build_module_command(mod,fields,{},tmp_path,"cross")
+        assert args.count(str(source))==1

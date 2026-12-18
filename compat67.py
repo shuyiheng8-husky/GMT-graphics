@@ -110,7 +110,7 @@ def two_sites(args,cwd):
     sources = [x for x in args if not x.startswith("-")]
     if len(sources)!=1 or any(x.startswith("-") and not x.startswith(("-G","-I","-R","-V","-r","-L")) for x in args):
         return None
-    if option(args,"L","k")!="k" or not option(args,"G"):
+    if option(args,"L","k")!="k" or not all(option(args,flag) for flag in "GIR"):
         return None
     pts=[]
     for line in (cwd/sources[0]).read_text(encoding="utf-8-sig").splitlines():
