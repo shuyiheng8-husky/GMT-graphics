@@ -36,7 +36,7 @@ def test_fz_temporary_copy(tmp_path):
     p.write_bytes(raw)
     args=["-Taz","-Sd","-Fg100"]
     cmd,_,note=compat67.plan("fzblender",args,tmp_path)
-    assert note and cmd[-1]!="-Taz"
+    assert note and cmd[0]=="filter1d"
     compat67.finish("fzblender",args,cmd,tmp_path,1)
     assert p.read_bytes()==raw and list(tmp_path.iterdir())==[p]
 
@@ -45,3 +45,22 @@ def test_two_station_grid(tmp_path):
     args=["stations","-I1","-R140/170/10/30","-Lk","-Gd.nc"]
     ext.preflight("sphdistance",args,tmp_path)
     assert compat67.plan("sphdistance",args,tmp_path)[0][-4:]==["SDIST","MIN","=","d.nc"]
+
+def test_loaded_fields_match_command():
+    from desktop_app import FlowNode
+    node=FlowNode("meca",0,0,dict(opt_J="M12c",opt_R="112.5/115.5/29/31"))
+    assert node.fields["region_w"]=="112.5" and node.fields["proj_code"]=="M"
+    assert ext._assemble_friendly("meca",node.fields)["opt_J"]=="M12c"
+    with pytest.raises(ValueError):
+        ext._assemble_friendly("meca",dict(node.fields,region_s=""))
+    raw=FlowNode("plot",0,0,dict(opt_J="X12c/-5c",opt_R="g"))
+    assert not raw.fields.get("proj_code") and not raw.fields.get("region_w")
+    disabled=FlowNode("plot",0,0,dict(opt_J="M12c",opt_J_on="0"))
+    assert not disabled.fields.get("proj_code")
+
+def test_context_sensitive_help():
+    assert "美洲" in sem.param_help("coast","N")["fill"]
+    assert "cn" in sem.param_help("x2sys_list","F")["fill"]
+    assert "像元" in sem.param_help("blockmean","r")["zh"]
+    assert "投影" not in sem.param_help("surface","J").get("title","") or not sem.param_help("surface","J").get("picks")
+    assert "输入" in sem.param_help("plot","b")["title"]

@@ -144,9 +144,9 @@ def app_run(module: str, argv: list[str], cwd: Path, session: str | None = None,
     try:
         try:
             notes = ext.preflight(module, staged, scwd, GMT, env)
+            actual, text_result, note = compat67.plan(module,staged,scwd)
         except RuntimeError as exc:
             return {"argv": shown, "fields": fields, "code": -1, "out": "", "err": f"软件拒绝：{exc}", "app_reject": True}
-        actual, text_result, note = compat67.plan(module,staged,scwd)
         if note:
             notes.append(note)
         if actual:

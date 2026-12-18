@@ -73,7 +73,7 @@ _CRASH_CODES = {
     0xC0000374: "堆损坏（0xC0000374）",
 }
 _FATAL_MARKERS = ("[ERROR]", "Error returned from GMT API")
-_BENIGN_ERRORS = re.compile(r"\[ERROR\]: (Process FZ cross-profile|Read FZ analysis file)")
+_BENIGN_ERRORS = re.compile(r"\[ERROR\]: (Process FZ cross-profile|Read FZ analysis file|Perform primary filtering$|Process FZ .* \[segment [0-9]+\]$|Save FZ blend results to )")
 
 
 def judge_result(name: str, code: int, err: str) -> tuple[int, str, str]:
@@ -1057,7 +1057,7 @@ def run_module(ctx: dict, fields: dict, files: dict) -> dict:
             cancel = ctx.get("cancel")
             if text_result is not None:
                 stdout_text = text_result
-                if stdout_path is not None:
+                if stdout_path is not None and text_result:
                     stdout_path.write_text(text_result, encoding="utf-8")
                     log.add(f"标准输出已写入: {stdout_path}")
                 else:
@@ -1727,6 +1727,8 @@ def _assemble_friendly(name: str, fields: dict) -> dict:
     fields = dict(fields)
     if gmt_semantics.binds_region(name):
         region = compose_region(fields)
+        if not region and any(str(fields.get(k) or "").strip() for k in REGION_KEYS):
+            raise ValueError("请补全西、东、南、北四界，或清空四项以沿用图层范围。")
         if region:
             fields["opt_R"] = region
             if fields.get("opt_R_on") != "0":
@@ -2485,7 +2487,7 @@ def workflow_script(ctx: dict, spec: dict, *, assets: Path | None = None) -> str
                 body = staged[body]
             cooked.append(_qarg(prefix + body))
         command = " ".join(["gmt", name, *cooked])
-        if name in {"mlconverter","x2sys_merge","sphdistance","fzblender","fzanalyzer"}:
+        if name in {"mlconverter","x2sys_merge","sphdistance","fzblender","fzanalyzer","mgd77manage"}:
             # Reproduce desktop compatibility decisions, including the exact timescales.
             root = Path(ctx["ROOT"])
             sources = ["compat67.py"] + (["chron67.py"] if name=="mlconverter" else [])

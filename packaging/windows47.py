@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAM = "GMT绘图工具.exe"
-SOURCES = ["compat67.py", "chron67.py", "validation.md", "desktop_app.py", "gmt_modules_ext.py", "gmt_semantics.py", "help_updates.py", "param_guide.py",
+SOURCES = ["desktop_checks.py", "compat67.py", "chron67.py", "validation.md", "desktop_app.py", "gmt_modules_ext.py", "gmt_semantics.py", "help_updates.py", "param_guide.py",
            "gmt_icons.py", "server.py", "cpt_colors.py", "module_catalog.json", "gmt_help_zh.json",
            "gmt", "static", "cpt_user", "sample", "tests", "examples", "packaging",
            "README.md", "start_gui.bat"]
@@ -74,12 +74,13 @@ def main():
         record = dict(windows=platform.platform(), gmt=version, exe=hashes[PROGRAM],
                       archive=digest(dest), commit=os.getenv("GITHUB_SHA"), results={})
         report = out / "windows.json"
-        for option, expected, seconds in [("--param-check",0,90),("--run",0,180),("--missing-grid",2,120),("--census",0,4500)]:
+        for option, expected, seconds in [("--param-check",0,90),("--run",0,180),("--missing-grid",2,120),("--audit",0,420),("--census",0,4500)]:
             try:
                 code = launch(verify, option, seconds)
             except subprocess.TimeoutExpired:
                 code = "timeout"
             record["results"][option] = {"actual":code,"expected":expected}
+            print(option, code, "expected", expected,flush=True)
             report.write_text(json.dumps(record,indent=2))
             if digest(verify / PROGRAM) != record["exe"]:
                 raise RuntimeError("测试期间 EXE 哈希变化")

@@ -72,68 +72,9 @@ def test_views_and_packets_have_no_placeholder():
                 assert f"【{label}】" in text, (m["name"], row["flag"], label)
 
 
-def _controls(win):
-    out = []
-    for layout in (win.common_layout, win.adv_layout):
-        host = layout.parentWidget()
-        out += [w for w in host.findChildren(CONTROLS) if w.parentWidget() is not None]
-    return out
-
-
 def test_right_click_every_control_in_every_module():
-    win = MainWindow()
-    win.resize(1366, 768)
-    win.show()
-    APP.processEvents()
-    for n in list(win.nodes):
-        win.sel_nodes = {n.id}
-        win.delete_selection()
-    report = {"modules": 0, "controls": 0, "param_rows": 0, "param_hits": 0, "fails": [], "per_module": {}}
-    for m in desktop_app._catalog()["modules"]:
-        name = m["name"]
-        node = win.add_node(name, 0, 0)
-        win.select_node(node.id, False)
-        APP.processEvents()
-        shown = {row["flag"] for row in gmt_semantics.views(name)}
-        hit_flags, count = set(), 0
-        for w in _controls(win):
-            count += 1
-            if w.contextMenuPolicy() != Qt.CustomContextMenu or not w.property("help_module"):
-                report["fails"].append(f"{name}: {type(w).__name__} '{getattr(w, 'text', lambda: '')()}' 没有右键说明")
-                continue
-            win.help_win.edit.setPlainText("")
-            pos = QPoint(2, 2)
-            target = w.viewport() if isinstance(w, QListWidget) else w
-            event = QContextMenuEvent(QContextMenuEvent.Mouse, pos, target.mapToGlobal(pos))
-            QApplication.sendEvent(target, event)
-            text = win.help_win.edit.toPlainText()
-            expected = desktop_app.help_text(name, w.property("help_flag") or None, w.property("help_key") or None)
-            if text != expected or name not in text or not _HAN.search(text) or any(b in text for b in BANNED):
-                report["fails"].append(f"{name}: {type(w).__name__} 右键后说明不完整")
-                continue
-            flag = w.property("help_flag") or ""
-            if flag and not w.property("help_key") and "【用途与作用】" not in text:
-                report["fails"].append(f"{name}: -{flag} 没有十项说明")
-            if flag:
-                hit_flags.add(flag)
-        rows = [f for f in shown if f not in desktop_app.SKIP_UI]
-        missed = [f for f in rows if f not in hit_flags and f not in gmt_semantics.consumed_flags(name)]
-        if missed:
-            report["fails"].append(f"{name}: 参数行没有右键入口 {missed}")
-        report["modules"] += 1
-        report["controls"] += count
-        report["param_rows"] += len(rows)
-        report["param_hits"] += len([f for f in rows if f in hit_flags or f in gmt_semantics.consumed_flags(name)])
-        report["per_module"][name] = count
-        win.sel_nodes = {node.id}
-        win.delete_selection()
-        APP.processEvents()
-    WORK.mkdir(parents=True, exist_ok=True)
-    (WORK / "rclick_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    win.close()
-    assert report["modules"] == 158
-    assert not report["fails"], report["fails"][:20]
-    assert report["param_hits"] == report["param_rows"]
+    from desktop_checks import right_click
+    right_click()
 
 
 def test_f1_ports_and_library_entries():

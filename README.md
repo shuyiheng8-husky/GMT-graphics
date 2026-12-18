@@ -4,11 +4,11 @@
 
 ## 启动
 
-- Windows x64 便携包解压到可写目录，双击 `GMT-Graphics.exe`。保留 runtime、gmt 和 JSON 数据文件。旧版 1.0.0 安装包不包含本次界面。
+- Windows x64 便携包解压到可写目录，双击 `GMT绘图工具.exe`。保留 gmt、static、sample、examples 和 JSON 数据文件。旧版 1.0.0 安装包不包含本次界面。
 - 从源码运行时使用 Python 3.11 及以上版本，在根目录执行 `python -m pip install PyQt5 Pillow pypdf`，再执行 `python desktop_app.py`。Windows 优先加载 gmt/bin/gmt.exe，其他系统请提供本机 GMT 6.7.0 和 Ghostscript。
 - Windows 安装器从当前源码构建，见 [构建说明](packaging/installer/README.md)。历史发布物不参与编译。安装版卸载会移除安装目录内的工作数据，工程和图件应另存。
-- 便携包使用独立 GUI 启动器及随包 Python。启动器从项目根目录执行 `zig cc -target x86_64-windows-gnu -O2 -municode -Wl,--subsystem,windows packaging/launcher.c packaging/launcher.rc -o GMT-Graphics.exe` 生成。安装器使用 PyInstaller。
-- 便携程序是用于验证的版本，尚未完成 Windows 验收。手册由 `python packaging/manual47.py --print` 生成，依赖 Pandoc 与 ReportLab。
+- GitHub 的 Windows 构建使用 PyInstaller。请在 Actions 中选择相同提交的 Windows-checks 核对程序哈希和运行结果。
+- 验收范围以同一版本的 windows.json 和逐条日志为准。手册由 `python packaging/manual47.py --print` 生成，依赖 Pandoc 与 ReportLab。
 
 ## 参数与图件
 

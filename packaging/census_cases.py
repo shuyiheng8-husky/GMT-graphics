@@ -1273,6 +1273,7 @@ def specs() -> dict:
              chk=err_or("警告超期", lambda c: ("WARN" in c.err.upper() or "valid" in c.err.lower(), c.err[:120] or "无提示"))),
     )
     def mgd_home(cdir: Path):
+        shutil.copyfile(D / "01010001.mgd77", cdir/"before.a77")
         (cdir / "mgd77_paths.txt").write_text(str(cdir).replace("\\", "/") + "\n" + str(D).replace("\\", "/") + "\n", encoding="utf-8")
 
     S["mgd77manage"] = (
@@ -1860,16 +1861,16 @@ def _mgd_conv(c):
     code, out, err = c.raw(["mgd77list", nc.name, "-Flon,lat","-Iamt"])
     import census316
     rows = census316.rows_of(out)
-    return ok_if(len(rows) == 12 and rows[0][:2] == [150, 15], f"netCDF 读回 {len(rows)} 条，首点 {rows[0][:2] if rows else None}", out[:100] + err[:100])
+    return ok_if(code==0 and len(rows)==12 and all(near(r[0],150+0.2*i,1e-6) and near(r[1],15+0.1*i,1e-6) for i,r in enumerate(rows)), f"netCDF 读回 {len(rows)} 条，首点 {rows[0][:2] if rows else None}", out[:100] + err[:100])
 
 
 def _mgd_manage(c):
-    # -Iamt：忽略 A77/MGD77T/纯表，只读 mgd77convert 生成的 netCDF 副本（新列写在这里）
-    code, out, err = c.raw(["mgd77list", "01010001.nc", "-Ftst", "-Iamt"])
+    # mgd77list -F 只接受其字段目录。用 GMT 的 netCDF 变量选择器读回用户新增列。
+    code, out, err = c.raw(["convert", "01010001.nc?tst"])
     import census316
     vals = [r[0] for r in census316.rows_of(out)]
     orig = (D / "01010001.mgd77").read_bytes()
-    return ok_if(len(vals) == 12 and vals[1] == 1.5, f"tst 列读回 {vals[:4]}…，原 A77 文件未改（{len(orig)} 字节）", out[:100] + err[:100])
+    return ok_if(code==0 and vals == [1.5*i for i in range(12)] and orig==(c.dir/"before.a77").read_bytes(), f"tst 列读回 {vals[:4]}…，原 A77 文件未改（{len(orig)} 字节）", out[:100] + err[:100])
 
 
 def _xover(c):

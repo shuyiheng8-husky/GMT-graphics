@@ -467,6 +467,15 @@ class FlowNode:
         self.x = float(x)
         self.y = float(y)
         self.fields = dict(fields or {})
+        # Only populate simple fields if the original option round-trips exactly.
+        f = self.fields
+        if gmt_semantics.binds_region(module) and f.get("opt_R_on")!="0" and not any(f.get(k) for k in gmt_modules_ext.REGION_KEYS):
+            f.update(gmt_modules_ext.parse_region(str(f.get("opt_R") or "")) or {})
+        if gmt_semantics.binds_projection(module) and f.get("opt_J_on")!="0" and not f.get("proj_code"):
+            raw = str(f.get("opt_J") or "")
+            parsed = gmt_modules_ext.parse_projection(raw)
+            if parsed and gmt_modules_ext.projection_arg(parsed)==(raw,[]):
+                f.update(parsed)
         self.seq = seq
         self.status = ""
         self.missing = _mod(module) is None
@@ -2815,8 +2824,9 @@ class MainWindow(QMainWindow):
         code = (node.fields.get("proj_code") or "").upper()
         idx = combo.findData(code)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
-        if idx < 0 and (node.fields.get("opt_J") or "").strip():
-            combo.setItemText(0, "高级页自定义：-J" + node.fields["opt_J"].strip())
+        if idx <= 0 and node.fields.get("opt_J_on")!="0" and (node.fields.get("opt_J") or "").strip():
+            combo.addItem("自定义  -J" + node.fields["opt_J"].strip(), "__raw__")
+            combo.setCurrentIndex(combo.count()-1)
         combo.currentIndexChanged.connect(lambda _i, n=node, c=combo: self._set_proj_code(n, c.currentData() or ""))
         self._arm(combo, node.module, "J", "proj_code")
         lay.addWidget(combo)
@@ -2863,8 +2873,8 @@ class MainWindow(QMainWindow):
             self._arm(lab, node.module, "J", "width_cm")
             row.addWidget(lab)
             width = QDoubleSpinBox()
-            width.setRange(1, 60)
-            width.setDecimals(1)
+            width.setDecimals(3)
+            width.setRange(0.001, 100000)
             width.setSingleStep(0.5)
             try:
                 width.setValue(float(node.fields.get("width_cm") or 12))
@@ -2874,7 +2884,8 @@ class MainWindow(QMainWindow):
             unit = QComboBox()
             unit.addItem("cm", "c")
             unit.addItem("inch", "i")
-            unit.setCurrentIndex(0 if node.fields.get("width_unit", "c") != "i" else 1)
+            unit.addItem("pt", "p")
+            unit.setCurrentIndex(max(0,unit.findData(node.fields.get("width_unit") or "c")))
             unit.currentIndexChanged.connect(lambda _i, n=node, u=unit: self._set(n, "width_unit", u.currentData()))
             self._arm(width, node.module, "J", "width_cm")
             self._arm(unit, node.module, "J", "width_unit")
@@ -2905,6 +2916,7 @@ class MainWindow(QMainWindow):
         if self._building:
             return
         self._push_undo()
+        node.fields["opt_J_on"]="1" if code else "0"
         node.fields["proj_code"] = code
         if size_mode:
             node.fields["proj_size_mode"] = size_mode
@@ -2963,6 +2975,7 @@ class MainWindow(QMainWindow):
         """按区分大小写的 GMT 标志或中文定位，包括组合控件。"""
         query = text.strip()
         if not query:
+            self.param_tabs.widget(0).verticalScrollBar().setValue(0)
             self.param_search.setStyleSheet("")
             return
         found = []
@@ -3204,6 +3217,9 @@ class MainWindow(QMainWindow):
             return
         self._push_undo()
         node.fields[key] = value
+        if key in gmt_modules_ext.REGION_KEYS:
+            node.fields["opt_R"] = gmt_modules_ext.compose_region(node.fields)
+            node.fields["opt_R_on"] = "1" if node.fields["opt_R"] else "0"
         if key in gmt_modules_ext.REGION_KEYS or key.startswith("proj_") or key in ("width_cm", "width_unit"):
             gmt_modules_ext.sync_friendly(node.module, node.fields)
             if key.startswith("proj_") or key == "width_cm":
@@ -3542,6 +3558,9 @@ class MainWindow(QMainWindow):
             rect = r if rect is None else rect.united(r)
         if rect:
             self.canvas.fitInView(rect.adjusted(-48, -48, 48, 48), Qt.KeepAspectRatio)
+            if self.canvas.transform().m11() > 1.15:
+                self.canvas.resetTransform()
+                self.canvas.centerOn(rect.center())
 
     def zoom_by(self, factor: float):
         self.canvas.scale(factor, factor)
@@ -4083,6 +4102,9 @@ def run(argv=None) -> int:
     icon = _icon_file()
     if icon:
         app.setWindowIcon(QIcon(str(icon)))
+    if "--selftest" in argv and "--audit" in argv:
+        import desktop_checks
+        return desktop_checks.run()
     if "--selftest" in argv and "--param-check" in argv:
         data = gmt_semantics.help_data()
         if len(data["params"]) != 2608 or len(data["modules"]) != 158:
@@ -4095,6 +4117,16 @@ def run(argv=None) -> int:
             for key, title in (("X","水平"), ("Y","垂直"), ("T","节面"), ("t","透明度")):
                 if title not in help_text("meca", key):
                     return 4
+            window.resize(1450,900)
+            window.show()
+            app.processEvents()
+            for flag in ("T","X","t"):
+                window.param_search.setText("-"+flag)
+                app.processEvents()
+                window.param_tabs.grab().save(str(server.OUTPUT/("ui_parameter_"+("lower_t" if flag=="t" else flag)+".png")))
+            window.show_help("meca","T")
+            app.processEvents()
+            window.help_win.grab().save(str(server.OUTPUT/"ui_help_T.png"))
             next(b for b in window.common.findChildren(QPushButton) if b.text()=="双节面").click()
             return 0 if "-T0" in window.command.toPlainText().split() else 5
         finally:
